@@ -13,16 +13,16 @@ The operating system for original Xbox modchips, with hardware tests built into 
 
 ## What it does
 
-**XB-ToolBench** starts when you turn the Xbox on. From there you can:
-- start the BIOS in the 512KB bank, or the one on the motherboard
+**XB-ToolBench** 
+- Boot from 512KB bank, or TSOP
 - flash a BIOS from the hard drive, a disc or your home network
 - lock, unlock and format hard drives
 - back up, restore and edit the EEPROM
 - set the fan speed, front light and video options
 
-**XB-Diag** is built in. Open it from the Boot tab. It needs no hard drive and no other BIOS, so it works on consoles that are being repaired:
+**XB-Diag** is built in. Open it from the Boot tab. Hard Drive not required so great for diagnostics
 - system info
-- memory tests for 64MB, 128MB and 256MB consoles, naming the chip that failed
+- memory tests for 64MB, 128MB and 256MB consoles, highlighting the chip that failed
 - SMBus scan
 - CPU, hard drive, fan, video and controller tests
 
@@ -39,13 +39,13 @@ One file: `XB-ToolBench-BIOS-…bin` from the latest release. It is a full 256KB
 
 ## Installing
 
-You need a chip that already runs XBlast OS or an earlier XB-ToolBench. Have a way to recover the chip, such as a programmer, before you change the OS bank.
+You need a chip that already runs XBlast OS or an earlier XB-ToolBench OS. Have a way to recover the chip, such as a programmer, before you change the OS bank.
 
 1. Copy the file to `C:\BIOS` on the Xbox.
-2. Flash it to **Bank2 (OS)**. **Do not turn the Xbox off while it is writing.** It restarts by itself when it has finished.
+2. In Xblost OS Flash the .bin to **Bank2 (OS)**. **Do not turn the Xbox off while it is writing.** It restarts by itself when it has finished.
 3. If it reports a failure, leave the Xbox on and flash it again. It is running from memory, so it can still fix itself.
 
-The 512KB bank is yours. It takes a 256KB or 512KB BIOS.
+The 512KB bank takes a 256KB or 512KB BIOS.
 
 ## Building it
 
