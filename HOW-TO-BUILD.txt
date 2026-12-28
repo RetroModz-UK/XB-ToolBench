@@ -1,0 +1,25 @@
+XB-ToolBench BIOS v0.8.2 BETA - full source code
+
+Based on XBlast OS: https://github.com/edlf/xblast
+Commit 5b87f84456ddd445d08271ca9e08e7e2a563c010
+Changes, in docs/changes: Source-changes-from-XBlast-up-to-v0.2.diff, then v0.2-to-v0.6, v0.6-to-v0.7 and v0.7-to-v0.8.2 (all are already applied here).
+
+To build, on Linux (or Ubuntu under WSL on Windows):
+  sudo apt install build-essential gcc-multilib
+  make clean
+  make
+The finished BIOS is image/crcwell.bin and must be exactly 262,144 bytes.
+
+New or rewritten files:
+  menu/actions/Diagnostics.c    the hardware tests
+  menu/actions/DiagMenu.c       XB-Diag: tile menu, system info and SMBus scan
+  menu/actions/HiddenSlot.c     shows or hides the 256KB slot in the flash menu
+  menu/iconmenu/IconMenu.c      the tabbed main screen
+  drivers/ide/BootIde.c         two extra functions at the end, for the drive test
+  lib/misc/BootLibrary.c        memory manager: says so when memory runs out (the v0.6 RAM test freeze)
+  boot/BootStartup.S            switches SSE on (the fix for the v0.2 freeze). Do not remove.
+
+Licence: GPL version 2. If you share or sell the BIOS, or chips with it on, share this source too.
+The idea and layout of several tests follow XbDiag by Darkone83 (MIT, see LICENSE-XbDiag.txt).
+
+The orange BETA badge: delete the line "#define SHOW_BETA_BADGE" in include/config.h to remove it everywhere.

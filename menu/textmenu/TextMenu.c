@@ -1,0 +1,382 @@
+/***************************************************************************
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ ***************************************************************************/
+
+#include "TextMenu.h"
+#include "ToolbenchTheme.h"
+#include "boot.h"
+#include "lib/LPCMod/BootLCD.h"
+#include "lib/LPCMod/xblastDebug.h"
+#include "lib/cromwell/cromString.h"
+#include "lib/cromwell/cromSystem.h"
+#include "lib/time/timeManagement.h"
+#include "string.h"
+#include "video.h"
+#include "xblast/settings/xblastSettingsChangeTracker.h"
+#include "xblast/settings/xblastSettingsDefs.h"
+
+int          breakOutOfMenu = 0;
+unsigned int temp, oldTemp;
+int          timeRemain    = 0;
+int          oldTimeRemain = 0;
+int          visibleCount  = 0;
+static bool  menuPageCleared = true;
+
+void         TextMenuDraw(TEXTMENU *menu, TEXTMENUITEM *firstVisibleMenuItem, TEXTMENUITEM *selectedItem);
+
+void         TextMenuAddItem(TEXTMENU *menu, TEXTMENUITEM *newMenuItem) {
+    TEXTMENUITEM *menuItem        = menu->firstMenuItem;
+    TEXTMENUITEM *currentMenuItem = NULL;
+
+    while (menuItem != NULL) {
+        currentMenuItem = menuItem;
+        menuItem        = menuItem->nextMenuItem;
+    }
+
+    if (currentMenuItem == NULL) {
+        // This is the first icon in the chain
+        menu->firstMenuItem = newMenuItem;
+    }
+    // Append to the end of the chain
+    else {
+        currentMenuItem->nextMenuItem = newMenuItem;
+    }
+    newMenuItem->nextMenuItem     = NULL;
+    newMenuItem->previousMenuItem = currentMenuItem;
+}
+
+// XB-ToolBench: one row, with the value (if any) lined up on the right
+static void drawRow(TEXTMENU *menu, TEXTMENUITEM *item, bool selected, int y, int rowHeight) {
+    int          x      = TB_OffsetX() + 40;
+    TBFont       font   = menu->smallChars ? TB_SMALL : TB_MEDIUM;
+    int          textY  = y + (rowHeight - TB_FontHeight(font)) / 2;
+    unsigned int colour = selected ? TB_WHITE : TB_GREY;
+    char         caption[MENUCAPTIONSIZE + 1];
+    int          length;
+
+    TB_Row(x, y, 560, rowHeight - 2, selected);
+    if (item == NULL) {
+        return;
+    }
+    if (item->noSelect == NOSELECTERROR && selected == false) {
+        colour = TB_ORANGE;
+    }
+    strcpy(caption, item->szCaption);
+    length = strlen(caption);
+    if (item->szParameter[0] != 0 &&
+        TB_TextWidth(font, caption) + TB_TextWidth(font, item->szParameter) < 520) {
+        while (length > 0 && (caption[length - 1] == ' ' || caption[length - 1] == ':')) {
+            caption[--length] = 0;
+        }
+        TB_TextRight(font, x + 548, textY, TB_GREEN, item->szParameter);
+    } else if (item->szParameter[0] != 0) {
+        TB_Text(font, x + 12 + TB_TextWidth(font, caption), textY, colour, item->szParameter);
+    }
+    TB_Text(font, x + 12, textY, colour, caption);
+}
+
+void TextMenuDraw(TEXTMENU *menu, TEXTMENUITEM *firstVisibleMenuItem, TEXTMENUITEM *selectedItem) {
+    static TEXTMENU *lastMenu = NULL;
+    TEXTMENUITEM    *item     = firstVisibleMenuItem;
+    int              menucount, rowHeight;
+    char             note[48];
+
+    visibleCount = menu->visibleCount;
+    if (visibleCount == 0) {
+        visibleCount = 10;
+    }
+    rowHeight = 320 / visibleCount;
+
+    // Only paint the whole page when it has been cleared, so moving about does not flicker
+    if (lastMenu != menu || menuPageCleared) {
+        TB_Page(menu->szCaption);
+        lastMenu        = menu;
+        menuPageCleared = false;
+    }
+
+    for (menucount = 0; menucount < visibleCount; menucount++) {
+        drawRow(menu, item, item != NULL && item == selectedItem, TB_OffsetY() + 100 + menucount * rowHeight, rowHeight);
+        if (item != NULL) {
+            item = item->nextMenuItem;
+        }
+    }
+
+    note[0] = 0;
+    if (temp != 0) {
+        sprintf(note, "Continuing in %i", timeRemain);
+    } else if (menu->hideUncommittedChangesLabel == false) {
+        unsigned char uncommittedChanges = LPCMod_CountNumberOfChangesInSettings(false, NULL);
+        uncommittedChanges += generateEEPROMChangeList(false, NULL); // do not generate strings
+        if (LPCMod_checkForBootScriptChanges()) {
+            uncommittedChanges += 1;
+        }
+        if (LPCMod_checkForBackupEEPROMChange()) {
+            uncommittedChanges += 1;
+        }
+        if (uncommittedChanges > 0) {
+            sprintf(note, "Unsaved changes: %u", uncommittedChanges);
+        }
+    }
+    if (note[0] == 0 && item != NULL) {
+        strcpy(note, "More below");
+    }
+    TB_Footer(note, "A Select    B Back");
+
+    textMenuLCDPrint(menu, selectedItem);
+}
+
+void TextMenu(TEXTMENU *menu, TEXTMENUITEM *selectedItem) {
+    temp = menu->timeout;
+    unsigned int COUNT_start;
+    COUNT_start = getMS();
+
+    TEXTMENUITEM *selectedMenuItem, *firstVisibleMenuItem;
+    menuPageCleared = true;
+
+    if (selectedItem != NULL)
+        selectedMenuItem = selectedItem;
+    else
+        selectedMenuItem = menu->firstMenuItem;
+
+    firstVisibleMenuItem = menu->firstMenuItem;
+    TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+
+    // Main menu event loop.
+    while (cromwellLoop()) {
+        if (menu->secretPtr != NULL && risefall_xpad_BUTTON(TRIGGER_XPAD_KEY_Y) == 1) {
+            if (XPAD_current[0].trig_left > 200 && XPAD_current[0].trig_right > 200) {
+                temp                 = 0;
+                selectedMenuItem     = menu->secretPtr(menu);
+                firstVisibleMenuItem = menu->firstMenuItem;
+                menuPageCleared      = true;
+                TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+            }
+        } else if (risefall_xpad_BUTTON(TRIGGER_XPAD_PAD_UP) == 1) {
+            oldTemp = temp;
+            temp    = 0;
+            if (oldTemp != 0) {
+                menuPageCleared = true;
+            }
+
+            if (selectedMenuItem->previousMenuItem != NULL) {
+                if (firstVisibleMenuItem == selectedMenuItem) {
+                    firstVisibleMenuItem = selectedMenuItem->previousMenuItem;
+                    menuPageCleared = true;
+                }
+                selectedMenuItem = selectedMenuItem->previousMenuItem;
+                TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+            }
+        } else if (risefall_xpad_BUTTON(TRIGGER_XPAD_PAD_DOWN) == 1) {
+            oldTemp = temp;
+            temp    = 0;
+            if (oldTemp != 0) {
+                menuPageCleared = true;
+            }
+
+            int i = 0;
+            if (selectedMenuItem->nextMenuItem != NULL) {
+                if (selectedMenuItem->nextMenuItem->noSelect == 0) // Do not select items with noSelect flag
+                {
+                    TEXTMENUITEM *lastVisibleMenuItem = firstVisibleMenuItem;
+                    // 8 menu items per page.
+                    for (i = 0; i < visibleCount - 1; i++) {
+                        if (lastVisibleMenuItem->nextMenuItem == NULL) {
+                            break;
+                        }
+                        lastVisibleMenuItem = lastVisibleMenuItem->nextMenuItem;
+                    }
+                    if (selectedMenuItem == lastVisibleMenuItem) {
+                        firstVisibleMenuItem = firstVisibleMenuItem->nextMenuItem;
+                        menuPageCleared = true;
+                    }
+                    selectedMenuItem = selectedMenuItem->nextMenuItem;
+                    TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+                }
+            }
+        } else if (risefall_xpad_BUTTON(TRIGGER_XPAD_KEY_A) == 1 ||
+                   risefall_xpad_STATE(XPAD_STATE_START) == 1 ||
+                   (unsigned int)temp > (0x369E99 * MENU_TIMEWAIT)) {
+            temp = 0;
+            menuPageCleared = true;
+            VIDEO_ATTR = 0xffffff;
+            // Menu item selected - invoke function pointer.
+
+            if (selectedMenuItem->functionPtr != NULL) {
+                BootVideoClearScreen(&jpegBackdrop, 0, 0xffff);
+                menuPageCleared = true;
+                VIDEO_ATTR      = 0xffffff;
+                selectedMenuItem->functionPtr(selectedMenuItem->functionDataPtr);
+            }
+            // Clear the screen again
+            menuPageCleared = true;
+            VIDEO_ATTR = 0xffffff;
+            // Did the function that was run set the 'Quit the menu' flag?
+            if (breakOutOfMenu) {
+                breakOutOfMenu = 0;
+                return;
+            }
+            // We need to redraw ourselves
+            TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+        } else if (risefall_xpad_BUTTON(TRIGGER_XPAD_PAD_LEFT) == 1) {
+            oldTemp = temp;
+            temp    = 0;
+            if (oldTemp != 0) {
+                menuPageCleared = true;
+            }
+
+            VIDEO_ATTR = 0xffffff;
+            // Menu item selected - invoke function pointer.
+            if (selectedMenuItem->functionLeftPtr != NULL) {
+                selectedMenuItem->functionLeftPtr(selectedMenuItem->functionLeftDataPtr);
+                // Clear the screen again
+                menuPageCleared = true;
+                VIDEO_ATTR = 0xffffff;
+                // Did the function that was run set the 'Quit the menu' flag?
+                if (breakOutOfMenu) {
+                    breakOutOfMenu = 0;
+                    return;
+                }
+            }
+            // We need to redraw ourselves
+            TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+        } else if (risefall_xpad_BUTTON(TRIGGER_XPAD_PAD_RIGHT) == 1) {
+            oldTemp = temp;
+            temp    = 0;
+            if (oldTemp != 0) {
+                menuPageCleared = true;
+            }
+
+            VIDEO_ATTR = 0xffffff;
+            // Menu item selected - invoke function pointer.
+            if (selectedMenuItem->functionRightPtr != NULL) {
+                selectedMenuItem->functionRightPtr(selectedMenuItem->functionRightDataPtr);
+                // Clear the screen again
+                menuPageCleared = true;
+                VIDEO_ATTR = 0xffffff;
+                // Did the function that was run set the 'Quit the menu' flag?
+                if (breakOutOfMenu) {
+                    breakOutOfMenu = 0;
+                    return;
+                }
+            }
+            // We need to redraw ourselves
+            TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+        } else if (risefall_xpad_BUTTON(TRIGGER_XPAD_TRIGGER_RIGHT) == 1) {
+            wait_ms(50);
+            oldTemp = temp;
+            temp    = 0;
+            if (oldTemp != 0) {
+                menuPageCleared = true;
+            }
+
+            VIDEO_ATTR = 0xffffff;
+            // Menu item selected - invoke function pointer.
+            if (selectedMenuItem->functionRTPtr != NULL) {
+                selectedMenuItem->functionRTPtr(selectedMenuItem->functionRTDataPtr);
+                // Clear the screen again
+                menuPageCleared = true;
+                VIDEO_ATTR = 0xffffff;
+                // Did the function that was run set the 'Quit the menu' flag?
+                if (breakOutOfMenu) {
+                    breakOutOfMenu = 0;
+                    return;
+                }
+            }
+            // We need to redraw ourselves
+            TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+        } else if (risefall_xpad_BUTTON(TRIGGER_XPAD_TRIGGER_LEFT) == 1) {
+            wait_ms(50);
+            oldTemp = temp;
+            temp    = 0;
+            if (oldTemp != 0) {
+                menuPageCleared = true;
+            }
+
+            VIDEO_ATTR = 0xffffff;
+            // Menu item selected - invoke function pointer.
+            if (selectedMenuItem->functionLTPtr != NULL) {
+                selectedMenuItem->functionLTPtr(selectedMenuItem->functionLTDataPtr);
+                // Clear the screen again
+                menuPageCleared = true;
+                VIDEO_ATTR = 0xffffff;
+                // Did the function that was run set the 'Quit the menu' flag?
+                if (breakOutOfMenu) {
+                    breakOutOfMenu = 0;
+                    return;
+                }
+            }
+            // We need to redraw ourselves
+            TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+        }
+
+        else if (risefall_xpad_BUTTON(TRIGGER_XPAD_KEY_B) == 1 ||
+                 risefall_xpad_STATE(XPAD_STATE_BACK) == 1) {
+            menuPageCleared = true;
+            VIDEO_ATTR             = 0xffffff;
+            temp                   = 0;
+            bypassConfirmDialog[0] = 0; // reset for confirmDialog
+            return;
+        }
+
+        if (temp != 0) {
+            temp          = getMS() - COUNT_start;
+            oldTimeRemain = timeRemain;
+            timeRemain    = MENU_TIMEWAIT - temp / 1000;
+            if (oldTimeRemain != timeRemain) {
+                menuPageCleared = true;
+                TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
+            }
+        }
+    }
+}
+
+void textMenuLCDPrint(TEXTMENU *menu, TEXTMENUITEM *selectedItem) {
+    int  i;
+    char titleLine[xLCD.LineSize + 1];
+
+    if (xLCD.enable == 1) {
+        if (LPCmodSettings.LCDsettings.customTextBoot == 0) {
+            bool colon = false;
+            xLCD.PrintLine[1](JUSTIFYLEFT, menu->szCaption);
+            titleLine[xLCD.LineSize] = 0;           // End of line character.
+            memset(titleLine, 0x20, xLCD.LineSize); // Fill with "Space" characters.
+            for (i = 0; i < strlen(selectedItem->szCaption); i++) {
+                if (selectedItem->szCaption[i] == ':' && i >= 7) // Quick fix to display F: and G: drive strings in their entirety
+                {                                                // as they would be cut off by this logic on the LCD.
+                    if (i < xLCD.LineSize)                       // Copy characters as long as we're under 20 characters or no ':' was encountered.
+                    {
+                        titleLine[i] = selectedItem->szCaption[i];
+                    }
+                    colon = true;
+                    break; // Leave the for-loop as no other character will be printed on this line.
+                } else {
+                    if (i < xLCD.LineSize) {
+                        titleLine[i] = selectedItem->szCaption[i]; // Print out the ':' character anyway.
+                    }
+                }
+            }
+            if (LPCmodSettings.LCDsettings.nbLines >= 4) {
+                xLCD.PrintLine[2](JUSTIFYLEFT, titleLine);
+                if (colon) {
+                    memset(titleLine, 0x20, xLCD.LineSize);                    // Fill with "Space" characters.
+                    unsigned char nbChars = strlen(selectedItem->szParameter); // Number of character in string
+                    for (i = 0; i < nbChars; i++)                              // Justify text to the right of the screen.
+                    {
+                        titleLine[xLCD.LineSize - nbChars + i] = selectedItem->szParameter[i];
+                    }
+                    xLCD.PrintLine[3](JUSTIFYLEFT, titleLine);
+                    colon = false;
+                } else {
+                    xLCD.ClearLine(3);
+                }
+            } else if (LPCmodSettings.LCDsettings.nbLines == 2) {
+                xLCD.PrintLine[1](JUSTIFYLEFT, titleLine); // Show current highlighted menu entry on 2 lines LCD.
+            }
+        }
+    }
+}

@@ -1,0 +1,1355 @@
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/HOW-TO-BUILD.txt v082src/HOW-TO-BUILD.txt
+--- v07/HOW-TO-BUILD.txt	2026-12-27 18:20:23.308520028 +0000
++++ v082src/HOW-TO-BUILD.txt	2026-12-27 22:07:10.214668423 +0000
+@@ -1,9 +1,8 @@
+-XB-ToolBench BIOS v0.7 BETA - full source code
++XB-ToolBench BIOS v0.8.2 BETA - full source code
+ 
+ Based on XBlast OS: https://github.com/edlf/xblast
+ Commit 5b87f84456ddd445d08271ca9e08e7e2a563c010
+-Changes: Source-changes-from-XBlast-up-to-v0.2.diff, then Source-changes-v0.2-to-v0.6.diff,
+-then Source-changes-v0.6-to-v0.7.diff (all are already applied here).
++Changes: Source-changes-from-XBlast-up-to-v0.2.diff, then v0.2-to-v0.6, v0.6-to-v0.7 and v0.7-to-v0.8.2 (all are already applied here).
+ 
+ To build, on Linux (or Ubuntu under WSL on Windows):
+   sudo apt install build-essential gcc-multilib
+@@ -13,6 +12,8 @@
+ 
+ New or rewritten files:
+   menu/actions/Diagnostics.c    the hardware tests
++  menu/actions/DiagMenu.c       XB-Diag: tile menu, system info and SMBus scan
++  menu/actions/HiddenSlot.c     shows or hides the 256KB slot in the flash menu
+   menu/iconmenu/IconMenu.c      the tabbed main screen
+   drivers/ide/BootIde.c         two extra functions at the end, for the drive test
+   lib/misc/BootLibrary.c        memory manager: says so when memory runs out (the v0.6 RAM test freeze)
+@@ -20,3 +21,5 @@
+ 
+ Licence: GPL version 2. If you share or sell the BIOS, or chips with it on, share this source too.
+ The idea and layout of several tests follow XbDiag by Darkone83 (MIT, see LICENSE-XbDiag.txt).
++
++The orange BETA badge: delete the line "#define SHOW_BETA_BADGE" in include/config.h to remove it everywhere.
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/Makefile v082src/Makefile
+--- v07/Makefile	2026-12-27 18:20:06.624221245 +0000
++++ v082src/Makefile	2026-12-27 22:05:58.813993659 +0000
+@@ -178,6 +178,8 @@
+ OBJECTS-CROM += $(TOPDIR)/obj/ProgressBar.o
+ OBJECTS-CROM += $(TOPDIR)/obj/ToolbenchTheme.o
+ OBJECTS-CROM += $(TOPDIR)/obj/Diagnostics.o
++OBJECTS-CROM += $(TOPDIR)/obj/DiagMenu.o
++OBJECTS-CROM += $(TOPDIR)/obj/HiddenSlot.o
+ OBJECTS-CROM += $(TOPDIR)/obj/ConfirmDialog.o
+ OBJECTS-CROM += $(TOPDIR)/obj/md5.o
+ OBJECTS-CROM += $(TOPDIR)/obj/crc32.o
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/boot/BootResetAction.c v082src/boot/BootResetAction.c
+--- v07/boot/BootResetAction.c	2026-12-27 18:20:06.673351091 +0000
++++ v082src/boot/BootResetAction.c	2026-12-27 22:05:58.814188504 +0000
+@@ -281,7 +281,7 @@
+     memcpy(&origEeprom, &eeprom, sizeof(EEPROMDATA));
+     debugSPIPrint(DEBUG_BOOT_LOG, "Initial EEprom read.\n");
+ 
+-    I2CTransmitWord(0x10, 0x1b04); // unknown
++    I2CTransmitWord(0x10, 0x1b04); // unknown.
+ 
+     // Let's set that up right here.
+     settingsTrackerInit();
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/drivers/flash/FlashDriver.c v082src/drivers/flash/FlashDriver.c
+--- v07/drivers/flash/FlashDriver.c	2026-12-27 18:20:06.691582584 +0000
++++ v082src/drivers/flash/FlashDriver.c	2026-12-27 22:05:58.815604273 +0000
+@@ -440,6 +440,13 @@
+ 
+             Flash_executeFlashFSM();
+         }
++        // The 256KB slot is hidden now. Settings from an older version may still start from it.
++        if (LPCmodSettings.OSsettings.activeBank == BNK256) {
++            LPCmodSettings.OSsettings.activeBank = BNK512;
++        }
++        if (LPCmodSettings.OSsettings.altBank == BNK256) {
++            LPCmodSettings.OSsettings.altBank = BNKOS;
++        }
+         memcpy(&LPCmodSettingsOrigFromFlash, &LPCmodSettings, sizeof(_LPCmodSettings));
+     }
+ 
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/drivers/flash/FlashUi.c v082src/drivers/flash/FlashUi.c
+--- v07/drivers/flash/FlashUi.c	2026-12-27 18:20:06.691204837 +0000
++++ v082src/drivers/flash/FlashUi.c	2026-12-27 22:05:58.814674057 +0000
+@@ -295,7 +295,7 @@
+             if (currentFlashBank == FlashBank_512Bank) {
+                 stringTemp = "Confirm flash bank0(512KB)?";
+             } else if (currentFlashBank == FlashBank_256Bank) {
+-                stringTemp = "Confirm flash bank1(256KB)?";
++                stringTemp = "Confirm flash hidden slot(256KB)?";
+             } else if (currentFlashBank == FlashBank_SplitTSOP0Bank) {
+                 stringTemp = "Confirm TSOP bank0(512KB)?";
+             } else if (currentFlashBank == FlashBank_SplitTSOP1Bank) {
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/include/config.h v082src/include/config.h
+--- v07/include/config.h	2026-12-27 18:20:23.308440337 +0000
++++ v082src/include/config.h	2026-12-27 22:05:58.813431525 +0000
+@@ -4,8 +4,12 @@
+ #define PROG_NAME "XBlast OS"
+ 
+ // XB-ToolBench BIOS: the name and version shown on screen
++// The hardware tests, opened from the Boot tab
++#define DIAG_NAME "XB-Diag"
+ #define DISPLAY_NAME "XB-ToolBench"
+-#define DISPLAY_VERSION "0.7 BETA"
++#define DISPLAY_VERSION "0.8.2 BETA"
++// The orange BETA badge beside the logo. Delete this line when it is no longer a beta.
++#define SHOW_BETA_BADGE
+ 
+ //XBlast OS version number
+ #define VERSION "0.65"
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/lwip-2.0.3/src/apps/httpd/fs/main.html v082src/lwip-2.0.3/src/apps/httpd/fs/main.html
+--- v07/lwip-2.0.3/src/apps/httpd/fs/main.html	2026-12-27 18:20:06.451134795 +0000
++++ v082src/lwip-2.0.3/src/apps/httpd/fs/main.html	2026-12-27 21:02:05.101434867 +0000
+@@ -8,7 +8,7 @@
+ 		Use the form below to update the BIOS of your modchip. <br><br><B>WARNING!</B> 
+ 		It will use the file you upload to replace the contents of your modchip.&nbsp; 
+ 		Make sure you upload the correct size BIOS for your modchip! (Will mirror if too small)<br><B>Bank0 = 512KB</B>
+-		<br><B>Bank1 = 256KB</B><br><B>Bank2(OS) = 256KB</B>   
++		<br><B>Bank2(OS) = 256KB</B>   
+       <br>
+       <br>
+     <form id="biosup" method="post" enctype="multipart/form-data" accept-charset=ASCII>
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/actions/DiagMenu.c v082src/menu/actions/DiagMenu.c
+--- v07/menu/actions/DiagMenu.c	1970-01-01 01:00:00.000000000 +0100
++++ v082src/menu/actions/DiagMenu.c	2026-12-27 22:05:58.815921129 +0000
+@@ -0,0 +1,640 @@
++/***************************************************************************
++ *   XB-Diag: tile menu, system info and SMBus scan.          *
++ *   Layout, device list and test ideas follow XbDiag by Darkone83 (MIT    *
++ *   licence, see LICENSE-XbDiag.txt) in its RetroModz theme. The code is  *
++ *   new, because XbDiag needs the Microsoft kernel.                       *
++ *   This program is free software; you can redistribute it and/or modify  *
++ *   it under the terms of the GNU General Public License as published by  *
++ *   the Free Software Foundation; either version 2 of the License, or     *
++ *   (at your option) any later version.                                   *
++ ***************************************************************************/
++#include "DiagMenu.h"
++#include "BootEEPROM.h"
++#include "BootIde.h"
++#include "DiagIcons.h"
++#include "Diagnostics.h"
++#include "MenuActions.h"
++#include "ResetMenuActions.h"
++#include "ToolbenchTheme.h"
++#include "boot.h"
++#include "i2c.h"
++#include "lib/cromwell/cromSystem.h"
++#include "lib/time/timeManagement.h"
++#include "string.h"
++#include "video.h"
++#include "xblast/HardwareIdentifier.h"
++
++#define TB_RED 0xf0554a
++
++static bool pressed(unsigned char button) {
++    return risefall_xpad_BUTTON(button) == 1;
++}
++
++static bool wantsOut(void) {
++    return pressed(TRIGGER_XPAD_KEY_B) || risefall_xpad_STATE(XPAD_STATE_BACK) == 1;
++}
++
++// Text that stops before it runs into the next column
++static void textIn(int x, int y, int width, unsigned int colour, const char *text) {
++    char part[64];
++    strncpy(part, text, sizeof(part) - 1);
++    part[sizeof(part) - 1] = 0;
++    while (part[0] && TB_TextWidth(TB_SMALL, part) > width) {
++        part[strlen(part) - 1] = 0;
++    }
++    TB_Text(TB_SMALL, x, y, colour, part);
++}
++
++/* ---------------------------------------------------------------- SMBus */
++
++// One read, one try. The driver's own read retries 50 times and can wait forever, which is
++// no good when most addresses are empty. Interrupts wait, because their handler uses this bus too.
++static bool busRead(unsigned char address, unsigned char reg, unsigned char *value) {
++    unsigned int  flags;
++    int           wait;
++    unsigned char status = 0;
++    bool          ok     = false;
++
++    __asm__ __volatile__("pushfl\n popl %0\n cli" : "=r"(flags) : : "memory");
++    for (wait = 0; wait < 500 && (IoInputWord(I2C_IO_BASE + 0) & 0x0800); wait++) {
++        wait_us_blocking(10);
++    }
++    if (wait < 500) {
++        IoOutputByte(I2C_IO_BASE + 4, (address << 1) | 1);
++        IoOutputByte(I2C_IO_BASE + 8, reg);
++        IoOutputWord(I2C_IO_BASE + 0, IoInputWord(I2C_IO_BASE + 0)); // clear old errors
++        IoOutputByte(I2C_IO_BASE + 2, 0x0a);
++        for (wait = 0; wait < 1000; wait++) {
++            status = IoInputByte(I2C_IO_BASE + 0);
++            if (status & 0x37) {
++                break;
++            }
++            wait_us_blocking(10);
++        }
++        if ((status & 0x10) && !(status & 0x27)) {
++            *value = IoInputByte(I2C_IO_BASE + 6);
++            ok     = true;
++        }
++        IoOutputWord(I2C_IO_BASE + 0, IoInputWord(I2C_IO_BASE + 0));
++    }
++    __asm__ __volatile__("pushl %0\n popfl" : : "r"(flags) : "memory", "cc");
++    return ok;
++}
++
++typedef struct {
++    unsigned char reg;
++    const char   *name;
++} Reg;
++
++typedef struct {
++    unsigned char address;
++    const char   *name, *about;
++    Reg           regs[8];
++} Device;
++
++#define ENCODER_REGS {{0x00, "Chip ID"}, {0x01, "Power"}, {0x11, "Mode"}, {0x30, "Output mode"}}
++
++static const Device devices[] = {
++    {0x10, "System controller (SMC)", "Power, AV pack, eject, fan, front light and temperatures",
++     {{0x01, "Version"}, {0x03, "Tray"}, {0x04, "AV pack"}, {0x09, "CPU temp"}, {0x0a, "Board temp"}, {0x10, "Fan speed"}, {0x06, "Fan mode"}}},
++    {0x45, "Conexant video encoder", "CX25871, on 1.0 to 1.3 boards", ENCODER_REGS},
++    {0x4c, "Temperature sensor", "ADM1032, reads the board and the CPU. 1.0 to 1.5 boards.",
++     {{0x00, "Board temp"}, {0x01, "CPU temp"}, {0x10, "CPU fraction"}, {0x02, "Status"}, {0x05, "Board high"}, {0x07, "CPU high"}, {0x19, "CPU limit"}, {0x20, "Board limit"}}},
++    {0x54, "EEPROM", "Serial number, region, MAC address and hard drive key",
++     {{0x34, "Serial 1"}, {0x35, "Serial 2"}, {0x40, "MAC 1"}, {0x41, "MAC 2"}, {0x42, "MAC 3"}, {0x43, "MAC 4"}, {0x44, "MAC 5"}, {0x45, "MAC 6"}}},
++    {0x5a, "XB-HDMI board", "RetroModz HDMI board", {{0x00, "Hello"}, {0x01, "Version 1"}, {0x02, "Version 2"}, {0x03, "Version 3"}}},
++    {0x68, "Clock add-on (X-RTC)", "DS1307 battery clock, an optional extra",
++     {{0x00, "Seconds"}, {0x01, "Minutes"}, {0x02, "Hours"}, {0x07, "Control"}}},
++    {0x69, "Clock chip or X-HD", "ICS clock generator, or an X-HD HDMI board at the same address",
++     {{0x00, "Byte 0"}, {0x01, "Byte 1"}, {0x02, "Byte 2"}, {0x03, "Byte 3"}, {0x04, "Byte 4"}, {0x05, "Byte 5"}}},
++    {0x6a, "Focus video encoder", "FS454 or FS455, on 1.4 and 1.5 boards", {{0}}},
++    {0x70, "Xcalibur video encoder", "On 1.6 boards", {{0}}},
++    {0x43, "HDMI board", "Internal HDMI add-on", {{0x57, "Version 1"}, {0x58, "Version 2"}, {0x59, "Version 3"}}},
++    {0x44, "HDMI board", "Internal HDMI add-on", {{0x57, "Version 1"}, {0x58, "Version 2"}, {0x59, "Version 3"}}},
++    {0x27, "LCD screen", "PCF8574 adapter for character screens", {{0}}},
++    {0x3c, "OLED screen", "SSD1306 or SSD1309", {{0}}},
++    {0x3d, "OLED screen", "SSD1306 or SSD1309", {{0}}},
++};
++#define DEVICE_COUNT ((int)(sizeof(devices) / sizeof(devices[0])))
++
++enum { BUS_WAITING, BUS_EMPTY, BUS_FOUND, BUS_RESERVED };
++static unsigned char bus[128];
++
++static const Device *deviceAt(int address) {
++    int i;
++    for (i = 0; i < DEVICE_COUNT; i++) {
++        if (devices[i].address == address) {
++            return &devices[i];
++        }
++    }
++    return NULL;
++}
++
++static bool is16(void) {
++    return getMotherboardRevision() == XboxMotherboardRevision_1_6;
++}
++
++static void busProbe(int address) {
++    // The Xcalibur is easily upset, so it is asked once and the answer is kept
++    static int    xcalibur = -1;
++    unsigned char value;
++    bool          found;
++    if (address == 0x70 && xcalibur >= 0) {
++        found = xcalibur;
++    } else {
++        if (is16()) {
++            wait_us_blocking(500);
++        }
++        found = busRead(address, 0, &value);
++        if (is16()) {
++            wait_us_blocking(address == 0x70 ? 800 : 300);
++        }
++    }
++    if (address == 0x70) {
++        xcalibur = found;
++    }
++    bus[address] = found ? BUS_FOUND : BUS_EMPTY;
++}
++
++static void busCell(int address, bool cursor) {
++    int          x = TB_OffsetX() + 40 + (address & 15) * 35, y = TB_OffsetY() + 92 + (address >> 4) * 21;
++    unsigned int back = TB_PANEL, ink = 0x707a7f;
++    char         text[4];
++    if (bus[address] == BUS_FOUND) {
++        back = deviceAt(address) ? TB_GREEN : TB_ORANGE;
++        ink  = TB_BG;
++    } else if (bus[address] != BUS_EMPTY) {
++        back = TB_BG;
++        ink  = 0x4a555b;
++    }
++    TB_FillRect(x, y, 34, 20, cursor ? TB_WHITE : back);
++    if (cursor) {
++        TB_FillRect(x + 2, y + 2, 30, 16, back);
++    }
++    sprintf(text, "%02X", address);
++    TB_Text(TB_SMALL, x + 17 - TB_TextWidth(TB_SMALL, text) / 2, y + 2, ink, text);
++}
++
++static void busDetails(int address, bool registers) {
++    int           x = TB_OffsetX() + 40, y = TB_OffsetY() + 294, i;
++    const Device *device = deviceAt(address);
++    char          text[48];
++    unsigned char value;
++
++    TB_FillRect(x, y, 560, 128, TB_PANEL);
++    sprintf(text, "0x%02X", address);
++    TB_Text(TB_MEDIUM, x + 14, y + 8, TB_WHITE, text);
++    if (bus[address] == BUS_FOUND) {
++        TB_Text(TB_MEDIUM, x + 84, y + 8, device ? TB_GREEN : TB_ORANGE, device ? device->name : "Unknown device");
++        if (!registers) {
++            textIn(x + 14, y + 42, 530, TB_GREY, device ? device->about : "Something answers here, but it is not on the list.");
++            textIn(x + 14, y + 64, 530, TB_GREY, address == 0x70 ? "Its registers are left alone, because reading them can upset a 1.6." : "Press A to read its registers.");
++            return;
++        }
++        for (i = 0; i < 8; i++) {
++            Reg reg = {i, NULL};
++            if (device != NULL && device->regs[0].name != NULL) {
++                reg = device->regs[i];
++                if (reg.name == NULL) {
++                    break;
++                }
++            } else if (i >= 4) {
++                break;
++            }
++            if (reg.name == NULL) {
++                sprintf(text, "Register %02X", reg.reg);
++            } else {
++                strcpy(text, reg.name);
++            }
++            TB_Text(TB_SMALL, x + 14 + (i & 1) * 270, y + 42 + (i >> 1) * 20, TB_GREY, text);
++            if (busRead(address, reg.reg, &value)) {
++                sprintf(text, "0x%02X  (%u)", value, value);
++            } else {
++                strcpy(text, "No answer");
++            }
++            TB_Text(TB_SMALL, x + 134 + (i & 1) * 270, y + 42 + (i >> 1) * 20, TB_WHITE, text);
++        }
++        return;
++    }
++    textIn(x + 84, y + 13, 460, TB_GREY,
++           bus[address] == BUS_RESERVED ? "Reserved address, never tested" :
++           bus[address] == BUS_WAITING  ? "Not checked yet" :
++           device                       ? "Nothing here" :
++                                          "Empty");
++    if (device != NULL && bus[address] == BUS_EMPTY) {
++        sprintf(text, "This is where the %s would be.", device->name);
++        textIn(x + 14, y + 42, 530, TB_GREY, text);
++        textIn(x + 14, y + 64, 530, TB_GREY, device->about);
++    }
++}
++
++static void busSummary(void) {
++    int  i, found = 0, x = TB_OffsetX() + 40, y = TB_OffsetY() + 268;
++    char text[48];
++    for (i = 0; i < 128; i++) {
++        found += bus[i] == BUS_FOUND;
++    }
++    TB_FillRect(x, y, 560, 20, TB_BG);
++    sprintf(text, "%d found", found);
++    TB_Text(TB_SMALL, x, y + 2, TB_WHITE, text);
++    TB_FillRect(x + 330, y + 4, 12, 12, TB_GREEN);
++    TB_Text(TB_SMALL, x + 348, y + 2, TB_GREY, "Known");
++    TB_FillRect(x + 420, y + 4, 12, 12, TB_ORANGE);
++    TB_Text(TB_SMALL, x + 438, y + 2, TB_GREY, "Not on the list");
++}
++
++static void busStart(void) {
++    int i;
++    for (i = 0; i < 128; i++) {
++        bus[i] = i < 8 || i >= 0x78 ? BUS_RESERVED : BUS_WAITING;
++        busCell(i, false);
++    }
++}
++
++static void smbusScan(void *ignored) {
++    int  cursor = 0x10, next = 8, move;
++    bool registers = false;
++
++    UiHeader("SMBus scan");
++    busStart();
++    busCell(cursor, true);
++    busSummary();
++    busDetails(cursor, false);
++    TB_Footer("", "A Registers    X Scan again    B Back");
++    while (cromwellLoop()) {
++        if (next < 0x78) {
++            busProbe(next);
++            busCell(next, next == cursor);
++            if (next == cursor) {
++                busDetails(cursor, false);
++            }
++            if (bus[next] == BUS_FOUND) {
++                busSummary();
++            }
++            next++;
++        }
++        move = pressed(TRIGGER_XPAD_PAD_LEFT) ? -1 : pressed(TRIGGER_XPAD_PAD_RIGHT) ? 1 : pressed(TRIGGER_XPAD_PAD_UP) ? -16 : pressed(TRIGGER_XPAD_PAD_DOWN) ? 16 : 0;
++        if (move) {
++            busCell(cursor, false);
++            cursor    = (cursor + move) & 127;
++            registers = false;
++            busCell(cursor, true);
++            busDetails(cursor, false);
++        }
++        if (pressed(TRIGGER_XPAD_KEY_A) && bus[cursor] == BUS_FOUND && cursor != 0x70) {
++            registers = !registers;
++            busDetails(cursor, registers);
++        }
++        if (pressed(TRIGGER_XPAD_KEY_X)) {
++            registers = false;
++            next      = 8;
++            busStart();
++            busCell(cursor, true);
++            busSummary();
++            busDetails(cursor, false);
++        }
++        if (wantsOut()) {
++            return;
++        }
++    }
++}
++
++/* ---------------------------------------------------------- System info */
++
++static void cpuid(unsigned int leaf, unsigned int r[4]) {
++    __asm__ __volatile__("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf), "c"(0));
++}
++
++static void cpuName(char *out) {
++    unsigned int r[4], model;
++    char         brand[49];
++    int          i;
++    memset(brand, 0, sizeof(brand));
++    cpuid(0x80000000u, r);
++    if (r[0] >= 0x80000004u) {
++        for (i = 0; i < 3; i++) {
++            cpuid(0x80000002u + i, r);
++            memcpy(brand + i * 16, r, 16);
++        }
++    }
++    cpuid(1, r);
++    model = (r[0] >> 4) & 0xff;
++    if (((r[0] >> 8) & 15) == 6 && (model & 15) == 8) {
++        strcpy(out, strstr(brand, "Celeron") ? "Celeron (Coppermine)" : "Pentium III 128K");
++    } else if (((r[0] >> 8) & 15) == 6 && (model & 15) == 11) {
++        strcpy(out, strstr(brand, "Celeron") ? "Celeron (Tualatin)" : "Tualatin 512K upgrade");
++    } else {
++        sprintf(out, "Unknown (%08X)", r[0]);
++    }
++}
++
++// Copies a drive's name without the spaces it is padded with
++static void trimmed(char *out, const unsigned char *in, int length) {
++    while (length > 0 && *in == ' ') {
++        in++;
++        length--;
++    }
++    while (length > 0 && (in[length - 1] == ' ' || in[length - 1] == 0)) {
++        length--;
++    }
++    memcpy(out, in, length);
++    out[length] = 0;
++}
++
++static int rowY[2];
++
++static void heading(int column, const char *name) {
++    int x = TB_OffsetX() + 40 + column * 288;
++    if (rowY[column] > 92) {
++        rowY[column] += 7;
++    }
++    TB_Text(TB_SMALL, x, TB_OffsetY() + rowY[column], TB_GREEN, name);
++    TB_FillRect(x, TB_OffsetY() + rowY[column] + 18, 272, 1, TB_LINE);
++    rowY[column] += 22;
++}
++
++static void item(int column, const char *name, const char *value, unsigned int colour) {
++    int x = TB_OffsetX() + 40 + column * 288, y = TB_OffsetY() + rowY[column];
++    TB_FillRect(x, y, 272, 18, TB_BG);
++    TB_Text(TB_SMALL, x, y, TB_GREY, name);
++    textIn(x + 78, y, 194, colour, value);
++    rowY[column] += 18;
++}
++
++static void hdmiBoard(char *out) {
++    unsigned char mode, a, b, c, address = 0x44;
++    if (busRead(0x5a, 0, &mode) && mode == 'X') { // XB-HDMI says hello with an X
++        a = b = c = 0;
++        busRead(0x5a, 1, &a);
++        busRead(0x5a, 2, &b);
++        busRead(0x5a, 3, &c);
++        sprintf(out, "XB-HDMI %u.%u.%u", a, b, c);
++    } else if (busRead(0x44, 0, &mode) || (address = 0x43, busRead(0x43, 0, &mode))) {
++        a = b = c = 0;
++        busRead(address, 0x57, &a);
++        busRead(address, 0x58, &b);
++        busRead(address, 0x59, &c);
++        sprintf(out, "Version %u.%u.%u", a, b, c);
++    } else if (!is16() && busRead(0x69, 5, &mode) && (mode == 1 || mode == 2)) {
++        a = b = c = 0;
++        busRead(0x69, 1, &a);
++        busRead(0x69, 2, &b);
++        busRead(0x69, 3, &c);
++        sprintf(out, "X-HD %u.%u.%u", a, b, c);
++    } else {
++        strcpy(out, "Not found");
++    }
++}
++
++static void systemInfo(void *ignored) {
++    const tsHarddiskInfo *drive = &tsaHarddiskInfo[0];
++    char                  text[64], encoder[24];
++    unsigned char         id = 0, value;
++    unsigned int          shown = 0;
++    int                   thermalY, cpu, board;
++    bool                  hasDrive = drive->m_fDriveExists && !drive->m_fAtapi;
++
++    UiHeader("System info");
++    TB_Footer("", "B Back");
++    rowY[0] = rowY[1] = 92;
++
++    heading(0, "CPU");
++    sprintf(text, "%u MHz", getCPUSPeedInMHz());
++    item(0, "Speed", text, TB_WHITE);
++    cpuName(text);
++    item(0, "Type", text, TB_WHITE);
++
++    heading(0, "Memory");
++    sprintf(text, "%u MB", xbox_ram);
++    item(0, "Total", text, TB_WHITE);
++    item(0, "Chips", xbox_ram > 64 ? "Upgraded" : "Original four", TB_WHITE);
++
++    strcpy(encoder, VideoEncoderName());
++    if (busRead(0x6a, 0, &id)) {
++        strcpy(encoder, id == 0x09 ? "Focus FS455" : id == 0x54 ? "Focus FS454" : "Focus");
++    }
++    heading(0, "Board");
++    strcpy(text, getMotherboardRevisionString());
++    if (getMotherboardRevision() == XboxMotherboardRevision_1_4 && (id == 0x09 || id == 0x54)) {
++        strcpy(text, id == 0x09 ? "1.5" : "1.4");
++    }
++    item(0, "Version", text, TB_GREEN);
++    memcpy(text, eeprom.SerialNumber, 12);
++    text[12] = 0;
++    item(0, "Serial", text, TB_WHITE);
++    sprintf(text, "%02X:%02X:%02X:%02X:%02X:%02X", eeprom.MACAddress[0], eeprom.MACAddress[1], eeprom.MACAddress[2],
++            eeprom.MACAddress[3], eeprom.MACAddress[4], eeprom.MACAddress[5]);
++    item(0, "MAC", text, TB_WHITE);
++    item(0, "Modchip", getModchipName(), TB_WHITE);
++    hdmiBoard(text);
++    item(0, "HDMI", text, TB_WHITE);
++    item(0, "Clock", busRead(0x68, 0, &value) ? "X-RTC fitted" : "No add-on", TB_WHITE);
++    item(0, "Screen", busRead(0x3c, 0, &value) || busRead(0x3d, 0, &value) || busRead(0x27, 0, &value) ? "Fitted" : "No add-on", TB_WHITE);
++
++    heading(1, "Video");
++    item(1, "Encoder", encoder, TB_WHITE);
++    item(1, "Cable", AvCableName(), TB_WHITE);
++    sprintf(text, "%d x %d", vmode.width, vmode.height);
++    item(1, "Picture", text, TB_WHITE);
++
++    heading(1, "Temperature");
++    thermalY = rowY[1];
++    rowY[1] += 18 * 3;
++
++    heading(1, "Hard drive");
++    if (!hasDrive) {
++        item(1, "Model", "None found", TB_ORANGE);
++    } else {
++        trimmed(text, drive->m_szIdentityModelNumber, 40);
++        item(1, "Model", text, TB_WHITE);
++        trimmed(text, drive->m_szSerial, 20);
++        item(1, "Serial", text, TB_WHITE);
++        sprintf(text, "%u GB", (unsigned int)(((uint64_t)(unsigned int)(drive->m_dwCountSectorsTotal >> 11) * 1048576) / 1000000000));
++        item(1, "Size", text, TB_WHITE);
++        item(1, "Lock", (drive->m_securitySettings & 0x0002) ? "Locked" : "Unlocked", (drive->m_securitySettings & 0x0002) ? TB_ORANGE : TB_WHITE);
++        // Only a yes means anything: SATA adapters do not report the cable
++        item(1, "Cable", drive->m_bCableConductors == 80 ? "80-wire" : "Not reported", TB_WHITE);
++    }
++
++    while (cromwellLoop()) {
++        if (shown == 0 || getMS() - shown > 2000) {
++            shown   = getMS() | 1;
++            rowY[1] = thermalY;
++            cpu = board = 0;
++            I2CGetTemperature(&cpu, &board);
++            sprintf(text, "%d C", cpu);
++            item(1, "CPU", cpu > 0 && cpu < 120 ? text : "No reading", cpu >= 65 ? TB_ORANGE : TB_WHITE);
++            sprintf(text, "%d C", board);
++            item(1, "Board", board > 0 && board < 120 ? text : "No reading", board >= 60 ? TB_ORANGE : TB_WHITE);
++            sprintf(text, "%u%%", I2CGetFanSpeed());
++            item(1, "Fan", text, TB_WHITE);
++        }
++        if (wantsOut()) {
++            return;
++        }
++    }
++}
++
++/* --------------------------------------------------------- Memory tests */
++
++static void memoryTests(void *ignored) {
++    static const struct {
++        const char *name, *about;
++        DiagTest    test;
++        void (*run)(void *);
++    } list[3] = {
++        {"64MB test", "The four original chips", DIAG_RAM64, DiagRam64},
++        {"128MB test", "The four extra chips on an upgraded board", DIAG_RAM128, DiagRam128},
++        {"256MB test", "The upper half of a 256MB upgrade", DIAG_RAM256, DiagRam256},
++    };
++    int  selected = 0, i;
++    bool draw     = true;
++    char text[48];
++
++    while (cromwellLoop()) {
++        if (draw) {
++            draw = false;
++            UiHeader("Memory test");
++            sprintf(text, "Board %s, %u MB found", getMotherboardRevisionString(), xbox_ram);
++            TB_Text(TB_SMALL, TB_OffsetX() + 40, TB_OffsetY() + 96, TB_GREY, text);
++            for (i = 0; i < 3; i++) {
++                int        x = TB_OffsetX() + 40, y = TB_OffsetY() + 124 + i * 78;
++                DiagResult r = diagResults[list[i].test];
++                TB_Box(x, y, 560, 68, 8, 0, i == selected ? TB_SELECT : TB_PANEL);
++                if (i == selected) {
++                    TB_Box(x, y, 560, 68, 8, 2, TB_GREEN);
++                }
++                TB_Text(TB_MEDIUM, x + 18, y + 10, TB_WHITE, list[i].name);
++                TB_Text(TB_SMALL, x + 18, y + 40, TB_GREY, list[i].about);
++                TB_TextRight(TB_SMALL, x + 542, y + 16, r == DIAG_FAILED ? TB_RED : r == DIAG_PASSED ? TB_GREEN : TB_GREY, DiagResultText(r));
++            }
++            TB_Footer("", "A Start    B Back");
++        }
++        if (pressed(TRIGGER_XPAD_PAD_DOWN)) {
++            selected = (selected + 1) % 3;
++            draw     = true;
++        } else if (pressed(TRIGGER_XPAD_PAD_UP)) {
++            selected = (selected + 2) % 3;
++            draw     = true;
++        } else if (pressed(TRIGGER_XPAD_KEY_A)) {
++            list[selected].run(NULL);
++            draw = true;
++        }
++        if (wantsOut()) {
++            return;
++        }
++    }
++}
++
++/* ---------------------------------------------------------------- About */
++
++static void about(void *ignored) {
++    static const char *const who[][2] = {
++        {"XbDiag", "Darkone83"},
++        {"XBlast OS", "psyko_chewbacca / bennydiamond"},
++        {"RAM tester", "Prehistoricman"},
++        {"OS updates", "edlf"},
++        {"Cromwell", "Xbox Linux Project"},
++        {"Font", "Chakra Petch project (OFL)"},
++    };
++    int x = TB_OffsetX() + 40, y = TB_OffsetY(), i;
++    UiHeader("About");
++    TB_Text(TB_LARGE, x, y + 98, TB_WHITE, "XB-Diag");
++    TB_Text(TB_SMALL, x, y + 134, TB_GREY, "Version " DISPLAY_VERSION ", by RetroModz");
++    TB_Text(TB_MEDIUM, x, y + 176, TB_GREEN, "With thanks to");
++    for (i = 0; i < 6; i++) {
++        TB_Text(TB_SMALL, x, y + 212 + i * 24, TB_WHITE, who[i][0]);
++        TB_Text(TB_SMALL, x + 140, y + 212 + i * 24, TB_GREY, who[i][1]);
++    }
++    TB_Text(TB_SMALL, x, y + 384, TB_GREY, "Free software under GPL version 2. No warranty.");
++    UIFooter();
++}
++
++/* ----------------------------------------------------------------- Menu */
++
++static void turnOff(void *ignored) {
++    PowerOff(NULL); // saves any changed settings first
++}
++
++static const struct {
++    const char *name, *about;
++    int         test; // whose result to show, or -1
++    void (*run)(void *);
++} tiles[12] = {
++    {"System info", "Everything in this Xbox: CPU, board, memory, video and storage", -1, systemInfo},
++    {"Memory test", "Finds bad RAM and points to the chip", -1, memoryTests},
++    {"SMBus scan", "Finds and names every chip on the SMBus", -1, smbusScan},
++    {"CPU test", "Works the CPU hard for three minutes. Stops at 75 C.", DIAG_CPU, DiagCpu},
++    {"Hard drive", "Health and a read check. Nothing is written.", DIAG_HDD, DiagHardDrive},
++    {"Fan test", "Steps the fan from 20% to 100%", DIAG_FAN, DiagFan},
++    {"Video test", "Colour bars, solid colours, greys and a grid", -1, DiagVideo},
++    {"Controllers", "Buttons, sticks and triggers", -1, DiagController},
++    {"Run all", "RAM, CPU, hard drive and fan, about 3 minutes", -1, DiagRunAll},
++    {"About", "Version and credits", -1, about},
++    {"Turn off", "Turns the Xbox off", -1, turnOff},
++    {"Exit", "Back to XB-ToolBench", -1, NULL},
++};
++
++static void drawTile(int i, bool on) {
++    int          x = TB_OffsetX() + 40 + (i % 4) * 142, y = TB_OffsetY() + 94 + (i / 4) * 101;
++    TB_FillRect(x, y, 134, 93, TB_BG);
++    TB_Box(x, y, 134, 93, 8, 0, on ? TB_SELECT : TB_PANEL);
++    if (on) {
++        TB_Box(x, y, 134, 93, 8, 2, TB_GREEN);
++    }
++    TB_Icon(diagIcons[i], 24, 24, x + 13, y + 14, on ? TB_GREEN : 0xc3ccd0);
++    TB_Text(TB_SMALL, x + 13, y + 65, on ? TB_WHITE : 0xc3ccd0, tiles[i].name);
++    if (tiles[i].test >= 0) {
++        DiagResult r = diagResults[tiles[i].test];
++        TB_TextRight(TB_SMALL, x + 122, y + 16, r == DIAG_FAILED ? TB_RED : r == DIAG_PASSED ? TB_GREEN : TB_GREY, DiagResultText(r));
++    }
++}
++
++static void drawAbout(int i) {
++    TB_FillRect(TB_OffsetX() + 40, TB_OffsetY() + 401, 560, 20, TB_BG);
++    TB_Text(TB_SMALL, TB_OffsetX() + 42, TB_OffsetY() + 402, TB_GREY, tiles[i].about);
++}
++
++static void drawMenu(int selected) {
++    int i;
++    UiHeader("XB-Diag");
++    for (i = 0; i < 12; i++) {
++        drawTile(i, i == selected);
++    }
++    drawAbout(selected);
++    TB_Footer(DISPLAY_VERSION, "A Select    B Back to XB-ToolBench");
++}
++
++void DiagMenu(void *ignored) {
++    int selected = 0, now;
++    TB_UseDiagLook(true);
++    drawMenu(selected);
++    while (cromwellLoop()) {
++        now = selected;
++        if (pressed(TRIGGER_XPAD_PAD_RIGHT)) {
++            now = (now & ~3) | ((now + 1) & 3);
++        } else if (pressed(TRIGGER_XPAD_PAD_LEFT)) {
++            now = (now & ~3) | ((now + 3) & 3);
++        } else if (pressed(TRIGGER_XPAD_PAD_DOWN)) {
++            now = (now + 4) % 12;
++        } else if (pressed(TRIGGER_XPAD_PAD_UP)) {
++            now = (now + 8) % 12;
++        }
++        if (now != selected) {
++            drawTile(selected, false);
++            drawTile(now, true);
++            drawAbout(now);
++            selected = now;
++        }
++        if (pressed(TRIGGER_XPAD_KEY_A) || risefall_xpad_STATE(XPAD_STATE_START) == 1) {
++            if (tiles[selected].run == NULL) {
++                break;
++            }
++            tiles[selected].run(NULL);
++            drawMenu(selected);
++        } else if (wantsOut()) {
++            break;
++        }
++    }
++    TB_UseDiagLook(false);
++}
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/actions/DiagMenu.h v082src/menu/actions/DiagMenu.h
+--- v07/menu/actions/DiagMenu.h	1970-01-01 01:00:00.000000000 +0100
++++ v082src/menu/actions/DiagMenu.h	2026-12-27 22:05:58.815714750 +0000
+@@ -0,0 +1,5 @@
++/* XB-Diag for the chip: its menu, system info and SMBus scan. GPL version 2 or later. */
++#ifndef _DIAG_MENU_H_
++#define _DIAG_MENU_H_
++void DiagMenu(void *ignored);
++#endif
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/actions/Diagnostics.c v082src/menu/actions/Diagnostics.c
+--- v07/menu/actions/Diagnostics.c	2026-12-27 18:20:23.308369919 +0000
++++ v082src/menu/actions/Diagnostics.c	2026-12-27 21:35:56.870787609 +0000
+@@ -293,7 +293,7 @@
+     while (n > 0) {
+         free(borrowed[--n]);
+     }
+-    sprintf(text, "Tested %u MB. The rest is in use by ToolBench and the screen.", total / 1024);
++    sprintf(text, "Tested %u MB. The rest is in use by this program and the screen.", total / 1024);
+     ramVerdict(DIAG_RAM64, finished, &found, text);
+ }
+ 
+@@ -438,7 +438,6 @@
+     char          text[48];
+ 
+     UiHeader("CPU stress test");
+-    TB_Text(TB_MEDIUM, TB_OffsetX() + 40, TB_OffsetY() + 96, TB_WHITE, "Heavy maths, always checked");
+     TB_Footer("Testing", "B Stop");
+     if (buffer == NULL) {
+         line(130, TB_ORANGE, "Not enough free memory.");
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/actions/HiddenSlot.c v082src/menu/actions/HiddenSlot.c
+--- v07/menu/actions/HiddenSlot.c	1970-01-01 01:00:00.000000000 +0100
++++ v082src/menu/actions/HiddenSlot.c	2026-12-27 22:05:58.814477808 +0000
+@@ -0,0 +1,42 @@
++/***************************************************************************
++ *   XB-ToolBench: the hidden 256KB slot (Bank1).                          *
++ *   This program is free software; you can redistribute it and/or modify  *
++ *   it under the terms of the GNU General Public License as published by  *
++ *   the Free Software Foundation; either version 2 of the License, or     *
++ *   (at your option) any later version.                                   *
++ ***************************************************************************/
++#include "HiddenSlot.h"
++#include "FlashMenuActions.h"
++#include "MenuInits.h"
++#include "boot.h"
++#include "lpcmod_v1.h"
++#include "string.h"
++
++TEXTMENUITEM *HiddenSlotToggle(TEXTMENU *menu) {
++    static TEXTMENUITEM *item = NULL;
++    TEXTMENUITEM        *first = menu->firstMenuItem;
++
++    if (item != NULL) { // it is always second
++        first->nextMenuItem = item->nextMenuItem;
++        if (item->nextMenuItem != NULL) {
++            item->nextMenuItem->previousMenuItem = first;
++        }
++        free(item->functionDataPtr);
++        free(item);
++        item = NULL;
++        return first;
++    }
++    item = calloc(1, sizeof(TEXTMENUITEM));
++    strcpy(item->szCaption, "Hidden slot (256KB)");
++    item->functionPtr                   = BankSelectDynamic;
++    item->functionDataPtr               = malloc(sizeof(FlashBank));
++    *(FlashBank *)item->functionDataPtr = FlashBank_256Bank;
++    item->dataPtrAlloc                  = true;
++    item->previousMenuItem              = first;
++    item->nextMenuItem                  = first->nextMenuItem;
++    if (first->nextMenuItem != NULL) {
++        first->nextMenuItem->previousMenuItem = item;
++    }
++    first->nextMenuItem = item;
++    return item;
++}
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/actions/HiddenSlot.h v082src/menu/actions/HiddenSlot.h
+--- v07/menu/actions/HiddenSlot.h	1970-01-01 01:00:00.000000000 +0100
++++ v082src/menu/actions/HiddenSlot.h	2026-12-27 22:05:58.814403074 +0000
+@@ -0,0 +1,9 @@
++/* XB-ToolBench: the hidden 256KB slot (Bank1). GPL version 2 or later. */
++#ifndef _HIDDEN_SLOT_H_
++#define _HIDDEN_SLOT_H_
++
++#include "TextMenu.h"
++
++// Shows or hides the slot in the "Select flash bank" list
++TEXTMENUITEM *HiddenSlotToggle(TEXTMENU *menu);
++#endif
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/actions/Makefile v082src/menu/actions/Makefile
+--- v07/menu/actions/Makefile	2026-12-27 18:20:06.681668730 +0000
++++ v082src/menu/actions/Makefile	2026-12-27 21:02:05.097899192 +0000
+@@ -1,2 +1,2 @@
+-O_TARGET := MenuActions.o VideoMenuActions.o ResetMenuActions.o FlashMenuActions.o HDDMenuActions.o LEDMenuActions.o CDMenuActions.o InfoMenuActions.o ModchipMenuActions.o ToolsMenuActions.o Diagnostics.o LCDMenuActions.o SystemMenuActions.o DeveloperMenuActions.o NetworkMenuActions.o EepromEditMenuActions.o XBlastScriptMenuActions.o UncommittedChangesMenuActions.o
++O_TARGET := MenuActions.o VideoMenuActions.o ResetMenuActions.o FlashMenuActions.o HDDMenuActions.o LEDMenuActions.o CDMenuActions.o InfoMenuActions.o ModchipMenuActions.o ToolsMenuActions.o Diagnostics.o DiagMenu.o HiddenSlot.o LCDMenuActions.o SystemMenuActions.o DeveloperMenuActions.o NetworkMenuActions.o EepromEditMenuActions.o XBlastScriptMenuActions.o UncommittedChangesMenuActions.o
+ include $(TOPDIR)/Rules.make
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/actions/ModchipMenuActions.c v082src/menu/actions/ModchipMenuActions.c
+--- v07/menu/actions/ModchipMenuActions.c	2026-12-27 18:20:06.681607398 +0000
++++ v082src/menu/actions/ModchipMenuActions.c	2026-12-27 22:05:58.815668860 +0000
+@@ -34,12 +34,10 @@
+     case BNK512:
+         LPCmodSettings.OSsettings.activeBank = BNKOS;
+         break;
+-    case BNK256:
+-        LPCmodSettings.OSsettings.activeBank = BNK512;
+-        break;
++    case BNK256: // hidden
+     case BNKTSOPSPLIT0:
+     case BNKFULLTSOP:
+-        LPCmodSettings.OSsettings.activeBank = BNK256;
++        LPCmodSettings.OSsettings.activeBank = BNK512;
+         break;
+     case BNKTSOPSPLIT1:
+         LPCmodSettings.OSsettings.activeBank = BNKTSOPSPLIT0;
+@@ -57,9 +55,7 @@
+         LPCmodSettings.OSsettings.activeBank = BNK512;
+         break;
+     case BNK512:
+-        LPCmodSettings.OSsettings.activeBank = BNK256;
+-        break;
+-    case BNK256:
++    case BNK256: // hidden
+ 
+         if (LPCmodSettings.OSsettings.TSOPcontrol) {
+             LPCmodSettings.OSsettings.activeBank = BNKTSOPSPLIT0;
+@@ -93,12 +89,10 @@
+     case BNK512:
+         LPCmodSettings.OSsettings.altBank = BNKOS;
+         break;
+-    case BNK256:
+-        LPCmodSettings.OSsettings.altBank = BNK512;
+-        break;
++    case BNK256: // hidden
+     case BNKTSOPSPLIT0:
+     case BNKFULLTSOP:
+-        LPCmodSettings.OSsettings.altBank = BNK256;
++        LPCmodSettings.OSsettings.altBank = BNK512;
+         break;
+     case BNKTSOPSPLIT1:
+         LPCmodSettings.OSsettings.altBank = BNKTSOPSPLIT0;
+@@ -116,9 +110,7 @@
+         LPCmodSettings.OSsettings.altBank = BNK512;
+         break;
+     case BNK512:
+-        LPCmodSettings.OSsettings.altBank = BNK256;
+-        break;
+-    case BNK256:
++    case BNK256: // hidden
+         if (LPCmodSettings.OSsettings.TSOPcontrol) {
+             LPCmodSettings.OSsettings.altBank = BNKTSOPSPLIT0;
+         } else {
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/iconmenu/IconMenu.c v082src/menu/iconmenu/IconMenu.c
+--- v07/menu/iconmenu/IconMenu.c	2026-12-27 18:20:06.684991642 +0000
++++ v082src/menu/iconmenu/IconMenu.c	2026-12-27 22:05:58.814578431 +0000
+@@ -16,6 +16,7 @@
+ #include "IconMenu.h"
+ #include "Diagnostics.h"
+ #include "FlashMenuActions.h"
++#include "DiagMenu.h"
+ #include "InfoMenuActions.h"
+ #include "TextMenu.h"
+ #include "ToolbenchTheme.h"
+@@ -154,21 +155,21 @@
+         for (icon = firstIcon; icon != NULL; icon = icon->nextIcon) {
+             ROW *row   = addRow(icon->szCaption,
+                                 icon == icon512BankIcon ? "Start the BIOS in the 512KB bank" :
+-                                icon == icon256BankIcon ? "Start the BIOS in the 256KB bank" :
+                                                           "Start the BIOS on the motherboard",
+                                 icon->functionPtr, icon->functionDataPtr);
+             row->icon  = icon;
+             if (strncmp(icon->szCaption, "Boot ", 5) != 0) { // named by the owner, so say which bank it is
+-                row->value = icon == icon512BankIcon ? "512KB bank" : icon == icon256BankIcon ? "256KB bank" : "Motherboard";
++                row->value = icon == icon512BankIcon ? "512KB bank" : "Motherboard";
+             }
+         }
++        addRow(DIAG_NAME, "Hardware tests and console details. No hard drive needed.", DiagMenu, NULL)->value = "Hardware tests";
+         break;
+     case TAB_TEST:
+         addTest("Run all tests", "RAM, CPU, hard drive and fan, about 3 minutes", NULL, -1, DiagRunAll);
+         addTest("64MB RAM test", "Tests the four original chips", "Original chips", DIAG_RAM64, DiagRam64);
+         addTest("128MB RAM test", "Tests the four extra chips. Finds the board version by itself.", "All revisions, 1.0 to 1.6", DIAG_RAM128, DiagRam128);
+         addTest("256MB RAM test", "Tests the upper half of a 256MB upgrade", "256MB upgrades only", DIAG_RAM256, DiagRam256);
+-        addTest("CPU stress test", "Three minutes of heavy maths. Stops at 75 C.", NULL, DIAG_CPU, DiagCpu);
++        addTest("CPU stress test", "Works the CPU hard for three minutes. Stops at 75 C.", NULL, DIAG_CPU, DiagCpu);
+         addTest("Hard drive test", "Health and a read check. Nothing is written.", NULL, DIAG_HDD, DiagHardDrive);
+         addTest("Fan test", "Steps the fan from 20% to 100%", NULL, DIAG_FAN, DiagFan);
+         addTest("Video patterns", "Colour bars, solid colours, greys and a grid", NULL, -1, DiagVideo);
+@@ -336,7 +337,7 @@
+     buildRows();
+     if (temp != 0) {
+         // Counting down: stand on the bank that is about to start. If it is not there, do not count.
+-        for (i = 0; i < rowCount && rows[i].icon->bankID != LPCmodSettings.OSsettings.activeBank; i++)
++        for (i = 0; i < rowCount && (rows[i].icon == NULL || rows[i].icon->bankID != LPCmodSettings.OSsettings.activeBank); i++)
+             ;
+         if (i < rowCount) {
+             currentRow[TAB_BOOT] = i;
+@@ -468,12 +469,7 @@
+             }
+             AddIcon(icon512BankIcon);
+ 
+-            if (strlen(LPCmodSettings.OSsettings.biosName256Bank) > 0) {
+-                icon256BankIcon->szCaption = LPCmodSettings.OSsettings.biosName256Bank;
+-            } else {
+-                icon256BankIcon->szCaption = "Boot 256KB bank";
+-            }
+-            AddIcon(icon256BankIcon);
++            // The 256KB slot is hidden, so it is not listed
+         }
+ 
+         if (LPCmodSettings.OSsettings.TSOPhide == false) {
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/misc/DiagIcons.h v082src/menu/misc/DiagIcons.h
+--- v07/menu/misc/DiagIcons.h	1970-01-01 01:00:00.000000000 +0100
++++ v082src/menu/misc/DiagIcons.h	2026-12-27 21:01:16.903159833 +0000
+@@ -0,0 +1,18 @@
++/* Tile icons for XB-Diag, 24x24, 4 bits a pixel. Nine are from the RetroModz XB-Diag theme. Generated. */
++#ifndef _DIAG_ICONS_H_
++#define _DIAG_ICONS_H_
++static const unsigned char diagIcons[12][288] = {
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,68,0,0,68,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,125,255,238,238,255,215,0,0,0,0,0,7,255,255,238,238,255,255,112,0,0,0,0,13,242,0,0,0,0,47,208,0,0,4,238,239,240,0,0,0,0,15,254,238,64,4,238,239,240,0,0,0,0,15,254,238,64,0,0,14,224,0,239,254,0,14,224,0,0,0,0,14,224,0,255,255,0,14,224,0,0,0,0,14,224,0,255,255,0,14,224,0,0,0,0,14,224,0,239,254,0,14,224,0,0,4,238,239,240,0,0,0,0,15,254,238,64,4,238,239,240,0,0,0,0,15,254,238,64,0,0,13,242,0,0,0,0,63,208,0,0,0,0,7,255,255,238,238,255,255,112,0,0,0,0,0,125,255,238,238,255,215,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,68,0,0,68,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,174,238,238,238,238,238,238,238,238,234,16,10,254,238,238,238,238,238,238,238,238,239,160,14,240,0,0,0,0,0,0,0,0,15,224,14,224,10,160,10,160,10,160,10,160,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,14,224,10,160,10,160,10,160,10,160,14,224,14,240,0,0,0,0,0,0,0,0,15,224,10,254,239,254,239,254,239,254,239,254,239,160,1,174,239,254,239,254,239,254,239,254,234,16,0,0,14,224,14,224,14,224,14,224,0,0,0,0,14,224,14,224,14,224,14,224,0,0,0,0,10,160,10,160,10,160,10,160,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,39,114,0,0,0,0,0,0,0,0,0,6,255,255,96,0,0,0,0,0,0,0,0,47,231,126,242,0,0,0,0,0,0,0,0,111,112,7,247,0,0,0,0,0,0,0,0,127,112,7,247,0,0,0,0,0,0,0,0,47,233,158,243,0,0,0,0,0,0,0,0,6,255,255,112,0,0,0,0,0,0,0,0,0,47,242,0,0,0,0,0,0,0,0,0,0,14,224,0,0,0,0,0,0,0,0,0,0,14,224,0,0,0,0,0,0,0,174,238,238,239,254,238,238,234,0,0,0,0,239,238,238,239,254,238,238,254,0,0,0,0,238,0,0,14,224,0,0,238,0,0,0,0,238,0,0,14,224,0,0,238,0,0,0,2,255,32,0,47,242,0,2,255,32,0,0,111,255,246,6,255,255,96,111,255,246,0,2,254,152,239,79,233,142,244,254,152,239,32,6,247,0,127,175,112,7,250,247,0,127,112,7,247,0,127,191,112,7,251,247,0,127,112,2,254,119,239,79,231,126,244,254,119,239,48,0,111,255,247,6,255,255,112,111,255,247,0,0,2,119,32,0,39,114,0,2,119,32,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,77,64,0,0,0,0,0,0,0,0,0,0,191,160,0,0,0,0,0,0,0,0,0,1,255,224,0,0,0,0,0,0,0,0,0,7,255,244,0,0,0,0,0,0,0,0,0,12,250,248,0,0,0,0,0,0,0,0,0,63,194,253,0,0,0,0,0,0,0,0,0,159,112,223,32,0,171,0,0,0,0,0,0,239,16,143,112,3,255,128,0,0,10,238,238,251,0,79,176,8,255,254,238,160,10,238,238,228,0,14,241,13,247,238,238,160,0,0,0,0,0,10,245,63,208,0,0,0,0,0,0,0,0,5,250,143,112,0,0,0,0,0,0,0,0,1,254,223,48,0,0,0,0,0,0,0,0,0,191,253,0,0,0,0,0,0,0,0,0,0,127,247,0,0,0,0,0,0,0,0,0,0,47,243,0,0,0,0,0,0,0,0,0,0,10,160,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,222,238,238,238,238,238,238,237,112,0,0,127,254,238,238,238,238,238,238,239,247,0,0,223,32,0,0,0,0,0,0,2,253,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,0,0,0,0,0,0,0,0,238,0,0,255,238,238,238,238,238,238,238,238,255,0,0,255,238,238,238,238,238,238,238,238,255,0,0,238,0,0,0,0,0,0,0,0,238,0,0,238,4,238,238,234,0,0,221,0,238,0,0,238,4,238,238,234,0,0,221,0,238,0,0,223,32,0,0,0,0,0,0,3,253,0,0,127,254,238,238,238,238,238,238,239,247,0,0,7,222,238,238,238,238,238,238,237,112,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,20,121,151,65,0,0,0,0,0,0,0,7,239,255,255,254,112,0,0,0,0,0,2,207,232,66,36,142,252,32,0,0,0,0,45,248,16,0,0,1,143,210,0,0,0,1,207,80,0,0,0,108,21,252,16,0,0,7,247,34,0,0,8,255,208,143,112,0,0,30,224,199,0,0,111,255,251,13,225,0,0,79,113,250,0,1,149,68,140,87,244,0,0,143,54,254,16,77,212,0,0,20,248,0,0,159,44,255,128,223,255,32,0,2,249,0,0,159,35,190,248,239,255,16,0,2,249,0,0,143,64,2,68,110,235,48,0,4,248,0,0,79,128,0,0,2,22,192,0,8,244,0,0,30,224,0,0,0,12,243,0,14,225,0,0,7,248,0,0,0,127,247,0,143,112,0,0,1,207,80,0,9,255,248,5,252,16,0,0,0,45,248,16,42,134,66,143,210,0,0,0,0,2,207,232,65,19,125,252,32,0,0,0,0,0,7,239,255,255,254,112,0,0,0,0,0,0,0,20,121,151,65,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,59,238,238,238,238,238,238,238,238,179,0,1,239,238,238,238,238,238,238,238,238,254,16,5,250,0,0,0,0,0,0,0,0,175,80,7,247,0,0,0,0,0,0,0,0,127,112,7,247,0,0,0,0,0,0,0,0,127,112,7,247,0,0,0,0,0,0,0,0,127,112,7,247,0,0,0,0,0,0,0,0,127,112,7,247,0,0,0,0,0,0,0,0,127,112,7,247,0,0,0,0,0,0,0,0,127,112,7,247,0,0,0,0,0,0,0,0,127,112,7,247,0,0,0,0,0,0,0,0,127,112,7,247,0,0,0,0,0,0,0,0,127,112,5,250,0,0,0,0,0,0,0,0,175,80,1,239,238,238,238,239,254,238,238,238,254,16,0,59,238,238,238,239,254,238,238,238,178,0,0,0,0,0,0,14,224,0,0,0,0,0,0,0,0,0,0,14,224,0,0,0,0,0,0,0,0,10,238,239,254,238,160,0,0,0,0,0,0,10,238,238,238,238,160,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,42,222,238,238,238,238,237,162,0,0,0,4,239,254,238,238,238,238,239,254,64,0,0,46,247,17,16,0,0,0,1,127,226,0,0,159,144,12,192,0,0,0,0,9,249,0,0,238,18,127,247,32,0,27,177,1,238,0,4,250,9,255,255,144,0,95,245,0,175,64,8,246,2,127,247,32,0,27,177,0,111,128,10,243,0,12,192,0,0,0,0,0,63,160,12,242,0,1,16,0,0,0,0,0,47,192,13,241,0,8,238,238,238,238,128,0,31,208,14,240,0,63,254,238,238,239,243,0,15,224,13,240,0,207,96,0,0,6,252,0,15,208,11,244,8,252,0,0,0,0,207,128,79,176,5,254,223,226,0,0,0,0,46,253,239,80,0,126,251,48,0,0,0,0,3,191,231,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,193,0,0,0,0,0,0,0,0,0,0,143,161,0,52,68,68,68,65,0,0,27,52,252,0,1,255,255,255,255,243,0,0,63,238,226,0,0,119,119,119,119,113,0,0,4,255,64,0,0,0,0,0,0,0,0,0,0,51,0,0,0,0,0,0,0,0,0,0,0,0,5,80,0,0,0,0,0,0,0,0,0,0,46,225,0,0,0,0,0,0,0,0,3,1,223,64,1,187,187,187,187,178,0,0,63,154,247,0,1,239,255,255,255,242,0,0,26,255,144,0,0,17,17,17,17,16,0,0,0,154,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,193,0,0,0,0,0,0,0,0,0,0,143,161,0,52,68,68,68,65,0,0,27,52,252,0,1,255,255,255,255,243,0,0,63,238,226,0,0,119,119,119,119,113,0,0,4,255,64,0,0,0,0,0,0,0,0,0,0,52,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,16,0,0,0,0,0,0,0,0,1,124,255,255,199,16,0,0,0,0,0,0,126,255,236,206,255,231,0,0,0,0,0,27,254,147,0,0,41,239,177,0,0,0,0,191,210,0,0,0,0,44,251,0,0,0,8,253,16,0,5,80,0,1,223,112,0,0,30,242,0,0,47,242,0,0,47,225,0,0,127,144,0,0,11,176,0,0,9,247,0,0,207,48,0,0,0,0,0,0,3,252,0,0,254,0,0,0,4,64,0,0,0,239,0,1,252,0,0,0,14,224,0,0,0,207,16,2,252,0,0,0,14,224,0,0,0,207,32,0,254,0,0,0,14,224,0,0,0,239,0,0,207,32,0,0,14,224,0,0,3,252,0,0,127,144,0,0,14,224,0,0,9,247,0,0,30,227,0,0,14,224,0,0,63,242,0,0,7,252,16,0,4,64,0,1,223,112,0,0,0,191,210,0,0,0,0,60,251,0,0,0,0,27,255,147,0,0,57,255,177,0,0,0,0,0,126,255,236,206,255,231,0,0,0,0,0,0,1,124,255,255,199,16,0,0,0,0,0,0,0,0,1,32,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,16,0,0,0,0,0,0,0,0,0,0,11,225,0,0,0,0,0,0,0,0,0,0,12,241,0,0,0,0,0,0,0,0,0,0,11,241,0,0,0,0,0,0,0,0,32,0,11,241,0,2,0,0,0,0,0,3,231,0,11,241,0,142,48,0,0,0,0,29,245,0,11,241,0,111,209,0,0,0,0,111,128,0,11,241,0,8,246,0,0,0,0,222,16,0,11,241,0,1,237,0,0,0,2,250,0,0,11,241,0,0,175,32,0,0,4,247,0,0,2,32,0,0,127,64,0,0,4,247,0,0,0,0,0,0,127,64,0,0,2,250,0,0,0,0,0,0,175,32,0,0,0,222,16,0,0,0,0,1,237,0,0,0,0,111,128,0,0,0,0,8,246,0,0,0,0,29,245,0,0,0,0,95,209,0,0,0,0,3,239,129,0,0,24,254,48,0,0,0,0,0,60,254,168,138,239,195,0,0,0,0,0,0,1,109,255,255,214,16,0,0,0,0,0,0,0,0,36,66,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,174,238,238,238,234,0,0,0,0,0,0,0,239,238,238,238,234,0,0,0,0,0,0,0,238,0,0,0,0,0,0,0,0,0,0,0,238,0,0,0,0,0,0,0,0,0,0,0,238,0,0,0,0,0,171,16,0,0,0,0,238,0,0,0,0,0,191,193,0,0,0,0,238,0,0,0,0,0,28,252,16,0,0,0,238,0,0,0,0,0,1,207,193,0,0,0,238,0,10,238,238,238,238,239,251,0,0,0,238,0,10,238,238,238,238,239,251,0,0,0,238,0,0,0,0,0,1,207,193,0,0,0,238,0,0,0,0,0,28,252,16,0,0,0,238,0,0,0,0,0,191,193,0,0,0,0,238,0,0,0,0,0,171,16,0,0,0,0,238,0,0,0,0,0,0,0,0,0,0,0,238,0,0,0,0,0,0,0,0,0,0,0,239,238,238,238,234,0,0,0,0,0,0,0,174,238,238,238,234,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++};
++#endif
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/misc/ToolbenchAssets.h v082src/menu/misc/ToolbenchAssets.h
+--- v07/menu/misc/ToolbenchAssets.h	2026-12-27 18:20:06.684251744 +0000
++++ v082src/menu/misc/ToolbenchAssets.h	2026-12-27 21:40:51.316013352 +0000
+@@ -1558,4 +1558,9 @@
+ };
+ #define PICZ_W 70
+ #define PICZ_H 120
++// The orange BETA badge from the RetroModz dashboard: its shape, then its lettering
++static const unsigned char betaShape[] = {2,191,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,251,32,45,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,210,191,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,251,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,191,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,251,45,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,210,2,191,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,251,32};
++static const unsigned char betaInk[] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,120,136,133,16,0,120,136,136,51,136,136,136,135,16,72,132,0,0,0,0,0,0,0,0,0,0,0,223,255,255,193,1,239,255,255,119,255,255,255,255,16,207,252,0,0,0,0,0,0,0,0,0,0,0,207,164,127,245,1,223,132,68,18,68,143,212,68,3,254,239,48,0,0,0,0,0,0,0,0,0,0,207,112,63,244,1,223,96,0,0,0,111,208,0,8,248,159,128,0,0,0,0,0,0,0,0,0,0,207,238,255,160,1,223,238,238,48,16,111,209,0,29,242,63,208,0,0,0,0,0,0,0,0,0,0,207,238,239,195,1,223,238,238,48,0,111,209,0,95,210,45,244,0,0,0,0,0,0,0,0,0,0,207,112,11,249,1,223,96,0,0,0,111,209,0,175,255,255,250,0,0,0,0,0,0,0,0,0,0,207,148,93,250,1,223,132,68,32,0,111,209,2,239,203,188,254,16,0,0,0,0,0,0,0,0,0,223,255,255,228,1,239,255,255,160,16,127,225,8,253,0,0,239,112,0,0,0,0,0,0,0,0,0,120,136,134,32,0,120,136,136,80,0,56,112,6,133,0,0,88,80,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
++#define BETA_W 54
++#define BETA_H 20
+ #endif
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/misc/ToolbenchTheme.c v082src/menu/misc/ToolbenchTheme.c
+--- v07/menu/misc/ToolbenchTheme.c	2026-12-27 18:20:06.684722202 +0000
++++ v082src/menu/misc/ToolbenchTheme.c	2026-12-27 22:05:58.814326301 +0000
+@@ -12,6 +12,13 @@
+ #include "string.h"
+ #include "video.h"
+ 
++#ifdef SHOW_BETA_BADGE
++#define LOGO_SPACE (PICLogo_W + 8 + BETA_W)
++#else
++#define LOGO_SPACE PICLogo_W
++#endif
++#define TITLE_SPACE (560 - LOGO_SPACE - 10)
++
+ typedef struct {
+     const unsigned short *starts;
+     const unsigned char  *glyphs;
+@@ -24,6 +31,14 @@
+     {startsL, glyphsL, FONTL_W, FONTL_H, FONTL_SPACE},
+ };
+ 
++static const TBColours benchColours = {0x0b0e0a, 0x181e16, 0x6db92b, 0xedf2f4, 0xa9b5ad, 0xff8a3d, 0x222a1e, 0x6db92b};
++static const TBColours diagColours  = {0x0f1213, 0x1b2125, 0x6cc93a, 0xffffff, 0xaab4b9, 0xf5a524, 0x232b30, 0x2a3135};
++const TBColours       *tbColours    = &benchColours;
++
++void TB_UseDiagLook(bool on) {
++    tbColours = on ? &diagColours : &benchColours;
++}
++
+ int TB_OffsetX(void) {
+     return vmode.width > 640 ? (vmode.width - 640) / 2 : 0;
+ }
+@@ -137,24 +152,138 @@
+     }
+ }
+ 
++void TB_Icon(const unsigned char *data, int w, int h, int x0, int y0, unsigned int colour) {
++    int x, y, i = 0;
++    if (x0 < 0 || y0 < 0 || x0 + w > vmode.width || y0 + h > vmode.height) {
++        return;
++    }
++    for (y = 0; y < h; y++) {
++        for (x = 0; x < w; x++, i++) {
++            unsigned int v = (i & 1) ? (data[i >> 1] & 15) : (data[i >> 1] >> 4);
++            if (v) {
++                unsigned int *p = pixelAt(x0 + x, y0 + y);
++                *p              = blend(*p, colour, v);
++            }
++        }
++    }
++}
++
++// How much of a pixel is inside a corner, 0 to 15. dx and dy are pixels in from the box's corner.
++static unsigned int corner(int dx, int dy, int radius) {
++    int sx, sy, n = 0;
++    for (sy = 0; sy < 4; sy++) {
++        for (sx = 0; sx < 4; sx++) {
++            int ex = radius * 8 - (dx * 8 + sx * 2 + 1), ey = radius * 8 - (dy * 8 + sy * 2 + 1);
++            n += ex * ex + ey * ey <= radius * radius * 64;
++        }
++    }
++    return n * 15 / 16;
++}
++
++static unsigned int inside(int px, int py, int w, int h, int radius) {
++    if (px < 0 || py < 0 || px >= w || py >= h) {
++        return 0;
++    }
++    px = px < w - 1 - px ? px : w - 1 - px;
++    py = py < h - 1 - py ? py : h - 1 - py;
++    return px < radius && py < radius ? corner(px, py, radius) : 15;
++}
++
++void TB_Box(int x0, int y0, int w, int h, int radius, int ring, unsigned int colour) {
++    int x, y;
++    if (x0 < 0 || y0 < 0 || x0 + w > vmode.width || y0 + h > vmode.height) {
++        return;
++    }
++    for (y = 0; y < h; y++) {
++        for (x = 0; x < w; x++) {
++            unsigned int level = inside(x, y, w, h, radius);
++            if (ring > 0) {
++                unsigned int hole = inside(x - ring, y - ring, w - ring * 2, h - ring * 2, radius - ring);
++                level             = level > hole ? level - hole : 0;
++            }
++            if (level) {
++                unsigned int *p = pixelAt(x0 + x, y0 + y);
++                *p              = level == 15 ? 0xff000000 | colour : blend(*p, colour, level);
++            }
++        }
++    }
++}
++
+ void TB_DrawZ(int x, int y) {
+     drawPicture(picZ, PICZ_W, PICZ_H, x, y);
+ }
+ 
+ void TB_DrawLogo(int x, int y) {
+     drawPicture(picLogo, PICLogo_W, PICLogo_H, x, y);
++#ifdef SHOW_BETA_BADGE
++    TB_Icon(betaShape, BETA_W, BETA_H, x + PICLogo_W + 8, y + (PICLogo_H - BETA_H) / 2, 0xe8a33d);
++    TB_Icon(betaInk, BETA_W, BETA_H, x + PICLogo_W + 8, y + (PICLogo_H - BETA_H) / 2, 0x1a1206);
++#endif
+ }
+ 
+-void TB_Page(const char *title) {
++// XB-Diag pages: title on the left, full logo on the right, coloured button hints
++static void diagPage(const char *title) {
++    int ox = TB_OffsetX(), oy = TB_OffsetY();
++    TB_FillRect(0, 0, vmode.width, vmode.height, TB_BG);
++    TB_DrawLogo(ox + 600 - LOGO_SPACE, oy + 22);
++    if (title != NULL) {
++        TBFont font = TB_TextWidth(TB_LARGE, title) < TITLE_SPACE ? TB_LARGE : TB_TextWidth(TB_MEDIUM, title) < TITLE_SPACE ? TB_MEDIUM : TB_SMALL;
++        TB_Text(font, ox + 40, oy + 46 - TB_FontHeight(font) / 2, TB_WHITE, title);
++    }
++    TB_FillRect(ox + 40, oy + 80, 560, 1, TB_LINE);
++    VIDEO_CURSOR_POSX = vmode.xmargin << 2;
++    VIDEO_CURSOR_POSY = oy + 96;
++}
++
++// Hints are separated by several spaces. One that starts with a lone A, B, X or Y gets a coloured button.
++static int hints(int x, int y, const char *text) {
++    char word[2] = {0, 0}, rest[64];
++    int  n;
++    while (*text) {
++        unsigned int fill = 0;
++        while (*text == ' ') {
++            text++;
++        }
++        if (*text == 0) {
++            break;
++        }
++        if (text[1] == ' ' && text[2] != ' ') {
++            fill = *text == 'A' ? TB_GREEN : *text == 'B' ? 0xe5484d : *text == 'X' ? 0x3b8be0 : *text == 'Y' ? 0xf2c037 : 0;
++        }
++        if (fill) {
++            word[0] = *text;
++            TB_Box(x, y, 18, 18, 9, 0, fill);
++            TB_Text(TB_SMALL, x + 9 - TB_TextWidth(TB_SMALL, word) / 2, y + 1, *text == 'B' || *text == 'X' ? TB_WHITE : TB_BG, word);
++            x += 24;
++            text += 2;
++        }
++        for (n = 0; *text && !(text[0] == ' ' && text[1] == ' ') && n < 63; n++) {
++            rest[n] = *text++;
++        }
++        rest[n] = 0;
++        TB_Text(TB_SMALL, x, y + 1, TB_GREY, rest);
++        x += TB_TextWidth(TB_SMALL, rest) + 18;
++    }
++    return x;
++}
++
++static void diagFooter(const char *left, const char *right) {
++    int ox = TB_OffsetX(), oy = TB_OffsetY();
++    TB_FillRect(ox + 40, oy + 434, 560, 20, TB_BG);
++    hints(ox + 40, oy + 435, right);
++    TB_TextRight(TB_SMALL, ox + 600, oy + 436, TB_GREY, left);
++}
++
++static void benchPage(const char *title) {
+     int ox = TB_OffsetX(), oy = TB_OffsetY();
+     TB_FillRect(0, 0, vmode.width, vmode.height, TB_BG);
+     TB_DrawLogo(ox + 40, oy + 26);
+     if (title != NULL) {
+         // Long titles drop to the smaller font so they do not reach the logo
+-        if (TB_TextWidth(TB_LARGE, title) < 310) {
++        if (TB_TextWidth(TB_LARGE, title) < TITLE_SPACE) {
+             TB_TextRight(TB_LARGE, ox + 600, oy + 35, TB_WHITE, title);
+         } else {
+-            TB_TextRight(TB_TextWidth(TB_MEDIUM, title) < 320 ? TB_MEDIUM : TB_SMALL, ox + 600, oy + 39, TB_WHITE, title);
++            TB_TextRight(TB_TextWidth(TB_MEDIUM, title) < TITLE_SPACE ? TB_MEDIUM : TB_SMALL, ox + 600, oy + 39, TB_WHITE, title);
+         }
+     }
+     TB_FillRect(ox + 40, oy + 82, 560, 2, TB_GREEN);
+@@ -163,12 +292,25 @@
+ }
+ 
+ void TB_Footer(const char *left, const char *right) {
++    if (tbColours == &diagColours) {
++        diagFooter(left, right);
++        return;
++    }
+     int ox = TB_OffsetX(), oy = TB_OffsetY();
+     TB_FillRect(ox + 40, oy + 436, 560, 18, TB_BG);
+     TB_Text(TB_SMALL, ox + 40, oy + 437, TB_GREY, left);
+     TB_TextRight(TB_SMALL, ox + 600, oy + 437, TB_WHITE, right);
+ }
+ 
++
++void TB_Page(const char *title) {
++    if (tbColours == &diagColours) {
++        diagPage(title);
++    } else {
++        benchPage(title);
++    }
++}
++
+ void TB_Row(int x, int y, int w, int h, bool selected) {
+     TB_FillRect(x, y, w, h, selected ? TB_SELECT : TB_BG);
+     if (selected) {
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/misc/ToolbenchTheme.h v082src/menu/misc/ToolbenchTheme.h
+--- v07/menu/misc/ToolbenchTheme.h	2026-12-27 18:20:06.684641935 +0000
++++ v082src/menu/misc/ToolbenchTheme.h	2026-12-27 22:05:58.814255179 +0000
+@@ -4,13 +4,21 @@
+ 
+ #include <stdbool.h>
+ 
+-#define TB_BG     0x0b0e0a
+-#define TB_PANEL  0x181e16
+-#define TB_GREEN  0x6db92b
+-#define TB_WHITE  0xedf2f4
+-#define TB_GREY   0xa9b5ad
+-#define TB_ORANGE 0xff8a3d
+-#define TB_SELECT 0x222a1e
++// Two sets of colours: ToolBench's own, and the RetroModz XB-Diag ones
++typedef struct {
++    unsigned int bg, panel, green, white, grey, orange, select, line;
++} TBColours;
++extern const TBColours *tbColours;
++#define TB_BG     (tbColours->bg)
++#define TB_PANEL  (tbColours->panel)
++#define TB_GREEN  (tbColours->green)
++#define TB_WHITE  (tbColours->white)
++#define TB_GREY   (tbColours->grey)
++#define TB_ORANGE (tbColours->orange)
++#define TB_SELECT (tbColours->select)
++#define TB_LINE   (tbColours->line)
++// Switches colours and page layout. XB-Diag turns it on, and off again when it closes.
++void TB_UseDiagLook(bool on);
+ 
+ typedef enum { TB_SMALL, TB_MEDIUM, TB_LARGE } TBFont;
+ 
+@@ -33,5 +41,9 @@
+ void TB_Row(int x, int y, int w, int h, bool selected);
+ void TB_TextCentre(TBFont font, int xMiddle, int y, unsigned int colour, const char *text);
+ void TB_Footer(const char *left, const char *right);
++// Rounded box. ring > 0 draws only an outline that thick.
++void TB_Box(int x, int y, int w, int h, int radius, int ring, unsigned int colour);
++// Shape made of 4-bit levels, two pixels a byte
++void TB_Icon(const unsigned char *data, int w, int h, int x, int y, unsigned int colour);
+ 
+ #endif
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/textmenu/BankSelectMenuInit.c v082src/menu/textmenu/BankSelectMenuInit.c
+--- v07/menu/textmenu/BankSelectMenuInit.c	2026-12-27 18:20:06.680297068 +0000
++++ v082src/menu/textmenu/BankSelectMenuInit.c	2026-12-27 21:02:05.099682743 +0000
+@@ -9,6 +9,7 @@
+  */
+ 
+ #include "FlashMenuActions.h"
++#include "HiddenSlot.h"
+ #include "MenuInits.h"
+ #include "WebServerOps.h"
+ #include "boot.h"
+@@ -35,14 +36,8 @@
+     itemPtr->dataPtrAlloc                  = true;
+     TextMenuAddItem(menuPtr, itemPtr);
+ 
+-    // Bank1 (256KB)
+-    itemPtr = calloc(1, sizeof(TEXTMENUITEM));
+-    strcpy(itemPtr->szCaption, "Bank1 (256KB)");
+-    itemPtr->functionPtr                   = BankSelectDynamic;
+-    itemPtr->functionDataPtr               = malloc(sizeof(FlashBank));
+-    *(FlashBank *)itemPtr->functionDataPtr = FlashBank_256Bank;
+-    itemPtr->dataPtrAlloc                  = true;
+-    TextMenuAddItem(menuPtr, itemPtr);
++    // The 256KB slot is hidden. Hold both triggers and press Y to show or hide it.
++    menuPtr->secretPtr = HiddenSlotToggle;
+ 
+     // Bank2 (OS)
+     itemPtr = calloc(1, sizeof(TEXTMENUITEM));
+@@ -110,7 +105,7 @@
+         if (target == FlashBank_OSBank) {
+             strcpy(menuPtr->szCaption, "Flash menu : OS bank");
+         } else if (target == FlashBank_256Bank) {
+-            strcpy(menuPtr->szCaption, "Flash menu : 256KB bank");
++            strcpy(menuPtr->szCaption, "Flash menu : hidden slot");
+         } else if (target == FlashBank_512Bank) {
+             strcpy(menuPtr->szCaption, "Flash menu : 512KB bank");
+         } else {
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/textmenu/ModchipMenuInit.c v082src/menu/textmenu/ModchipMenuInit.c
+--- v07/menu/textmenu/ModchipMenuInit.c	2026-12-27 18:20:06.679757854 +0000
++++ v082src/menu/textmenu/ModchipMenuInit.c	2026-12-27 21:02:05.100272120 +0000
+@@ -100,13 +100,7 @@
+         *(char *)itemPtr->functionDataPtr = FlashBank_512Bank;
+         TextMenuAddItem(menuPtr, itemPtr);
+ 
+-        itemPtr = calloc(1, sizeof(TEXTMENUITEM));
+-        sprintf(itemPtr->szCaption, "Bank1(256KB) BIOS name");
+-        customParams->bank256ItemPtr      = itemPtr;
+-        itemPtr->functionPtr              = editBIOSName;
+-        itemPtr->functionDataPtr          = malloc(sizeof(FlashBank));
+-        *(char *)itemPtr->functionDataPtr = FlashBank_256Bank;
+-        TextMenuAddItem(menuPtr, itemPtr);
++        customParams->bank256ItemPtr = itemPtr; // the entry the TSOP names follow
+ 
+         itemPtr                        = calloc(1, sizeof(TEXTMENUITEM));
+         customParams->tsopBank0ItemPtr = itemPtr;
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/textmenu/TextMenu.c v082src/menu/textmenu/TextMenu.c
+--- v07/menu/textmenu/TextMenu.c	2026-12-27 18:20:06.680492883 +0000
++++ v082src/menu/textmenu/TextMenu.c	2026-12-27 21:02:05.099917015 +0000
+@@ -148,7 +148,15 @@
+ 
+     // Main menu event loop.
+     while (cromwellLoop()) {
+-        if (risefall_xpad_BUTTON(TRIGGER_XPAD_PAD_UP) == 1) {
++        if (menu->secretPtr != NULL && risefall_xpad_BUTTON(TRIGGER_XPAD_KEY_Y) == 1) {
++            if (XPAD_current[0].trig_left > 200 && XPAD_current[0].trig_right > 200) {
++                temp                 = 0;
++                selectedMenuItem     = menu->secretPtr(menu);
++                firstVisibleMenuItem = menu->firstMenuItem;
++                menuPageCleared      = true;
++                TextMenuDraw(menu, firstVisibleMenuItem, selectedMenuItem);
++            }
++        } else if (risefall_xpad_BUTTON(TRIGGER_XPAD_PAD_UP) == 1) {
+             oldTemp = temp;
+             temp    = 0;
+             if (oldTemp != 0) {
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/menu/textmenu/TextMenu.h v082src/menu/textmenu/TextMenu.h
+--- v07/menu/textmenu/TextMenu.h	2026-12-27 18:20:06.679424675 +0000
++++ v082src/menu/textmenu/TextMenu.h	2026-12-27 21:02:05.099787580 +0000
+@@ -57,6 +57,8 @@
+     int           visibleCount;
+     bool          smallChars;
+     bool          hideUncommittedChangesLabel;
++    // Run when both triggers are held and Y is pressed. Returns the item to stand on.
++    TEXTMENUITEM *(*secretPtr)(struct TEXTMENU *menu);
+ } TEXTMENU;
+ 
+ extern char bypassConfirmDialog[50];
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/xblast/settings/xblastSettingsChangeTracker.c v082src/xblast/settings/xblastSettingsChangeTracker.c
+--- v07/xblast/settings/xblastSettingsChangeTracker.c	2026-12-27 18:20:06.700285664 +0000
++++ v082src/xblast/settings/xblastSettingsChangeTracker.c	2026-12-27 21:07:27.510797566 +0000
+@@ -29,7 +29,9 @@
+ unsigned char LPCMod_CountNumberOfChangesInSettings(bool generateChangeStruct, OSSettingsChangeList *output) {
+     int                      numberOfChanges = 0;
+     OSSettingsChangeEntry_t *currentChangeEntry;
+-    output->changeCount = 0;
++    if (output != NULL) {
++        output->changeCount = 0;
++    }
+ 
+     unsigned char      i, j;
+     _settingsPtrStruct originalSettingsPtrStruct;
+diff -ruN -x obj -x image -x bin -x xbe -x '*.o' -x fsdata.c -x 'Source-changes*' v07/xblast/settings/xblastSettingsImportExport.c v082src/xblast/settings/xblastSettingsImportExport.c
+--- v07/xblast/settings/xblastSettingsImportExport.c	2026-12-27 18:20:06.700390948 +0000
++++ v082src/xblast/settings/xblastSettingsImportExport.c	2026-12-27 21:02:05.100829321 +0000
+@@ -164,7 +164,7 @@
+                                         if (!strcmp(&compareBuf[valueStartPtr], "BNK512"))
+                                             *settingsStruct->specialCasePtrArray[i - SPECIALPARAMGROUP] = BNK512;
+                                         else if (!strcmp(&compareBuf[valueStartPtr], "BNK256"))
+-                                            *settingsStruct->specialCasePtrArray[i - SPECIALPARAMGROUP] = BNK256;
++                                            *settingsStruct->specialCasePtrArray[i - SPECIALPARAMGROUP] = BNK512; // the 256KB slot is hidden
+                                         else if (!strcmp(&compareBuf[valueStartPtr], "BNKTSOPSPLIT0"))
+                                             *settingsStruct->specialCasePtrArray[i - SPECIALPARAMGROUP] = BNKTSOPSPLIT0;
+                                         else if (!strcmp(&compareBuf[valueStartPtr], "BNKTSOPSPLIT1"))

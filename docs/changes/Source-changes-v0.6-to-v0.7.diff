@@ -1,0 +1,170 @@
+diff -ruN v0.6/HOW-TO-BUILD.txt v0.7/HOW-TO-BUILD.txt
+--- v0.6/HOW-TO-BUILD.txt	2026-12-27 17:56:34.000000000 +0000
++++ v0.7/HOW-TO-BUILD.txt	2026-12-27 18:21:00.854767975 +0000
+@@ -1,9 +1,9 @@
+-XB-ToolBench BIOS v0.6 BETA - full source code
++XB-ToolBench BIOS v0.7 BETA - full source code
+ 
+ Based on XBlast OS: https://github.com/edlf/xblast
+ Commit 5b87f84456ddd445d08271ca9e08e7e2a563c010
+-Changes: Source-changes-from-XBlast-up-to-v0.2.diff, then Source-changes-v0.2-to-v0.6.diff
+-(both are already applied here).
++Changes: Source-changes-from-XBlast-up-to-v0.2.diff, then Source-changes-v0.2-to-v0.6.diff,
++then Source-changes-v0.6-to-v0.7.diff (all are already applied here).
+ 
+ To build, on Linux (or Ubuntu under WSL on Windows):
+   sudo apt install build-essential gcc-multilib
+@@ -15,6 +15,7 @@
+   menu/actions/Diagnostics.c    the hardware tests
+   menu/iconmenu/IconMenu.c      the tabbed main screen
+   drivers/ide/BootIde.c         two extra functions at the end, for the drive test
++  lib/misc/BootLibrary.c        memory manager: says so when memory runs out (the v0.6 RAM test freeze)
+   boot/BootStartup.S            switches SSE on (the fix for the v0.2 freeze). Do not remove.
+ 
+ Licence: GPL version 2. If you share or sell the BIOS, or chips with it on, share this source too.
+diff -ruN v0.6/include/config.h v0.7/include/config.h
+--- v0.6/include/config.h	2026-12-27 17:56:34.000000000 +0000
++++ v0.7/include/config.h	2026-12-27 18:21:00.852182296 +0000
+@@ -5,7 +5,7 @@
+ 
+ // XB-ToolBench BIOS: the name and version shown on screen
+ #define DISPLAY_NAME "XB-ToolBench"
+-#define DISPLAY_VERSION "0.6 BETA"
++#define DISPLAY_VERSION "0.7 BETA"
+ 
+ //XBlast OS version number
+ #define VERSION "0.65"
+diff -ruN v0.6/include/memory_layout.h v0.7/include/memory_layout.h
+--- v0.6/include/memory_layout.h	2026-12-27 17:56:34.000000000 +0000
++++ v0.7/include/memory_layout.h	2026-12-27 18:21:00.850919517 +0000
+@@ -22,6 +22,9 @@
+ #define MEMORYMANAGERSTART MAX_INITRD_END
+ #define MEMORYMANAGEREND   0x02FFFFFF
+ 
++/* the memory manager has 0x400 clusters of 16 KB. Nothing uses the rest, up to the stack */
++#define HEAP_REAL_END      (MEMORYMANAGERSTART + 0x400 * 0x4000)
++
+ #define CODE_LOC_START 0x03800000 /* Decompressed cromwell binary get puts at that offset in RAM */
+ 
+ #define STACK_TOP CODE_LOC_START /* Stack is going down on x86 */
+diff -ruN v0.6/lib/misc/BootLibrary.c v0.7/lib/misc/BootLibrary.c
+--- v0.6/lib/misc/BootLibrary.c	2026-12-27 17:56:34.000000000 +0000
++++ v0.7/lib/misc/BootLibrary.c	2026-12-27 18:21:00.849421933 +0000
+@@ -77,7 +77,7 @@
+ 
+     // this is for 64 kbyte allocations (also quick)
+     if (size < (0x10000 + 1)) {
+-        for (counter = 1; counter < 0x400; counter++) {
++        for (counter = 1; counter < 0x400 - 3; counter++) { // all 4 clusters inside the table
+             if (memcmp(&memsmall[counter], &dummy, 4) == 0) {
+                 dummy = 0xB8BADCFE;
+                 memcpy(&memsmall[counter], &dummy, 4);
+@@ -99,6 +99,11 @@
+ 
+             // printf("Need Sectors %x\n",needsectory);
+ 
++            // XB-ToolBench: never hand out memory past the end of the table
++            if (counter + needsectory > 0x400) {
++                return 0;
++            }
++
+             foundstart  = 1;
+             for (blockcount = 0; blockcount < needsectory; blockcount++) {
+                 if (memsmall[counter + blockcount] != 0) {
+@@ -189,6 +194,12 @@
+     temp        = (size + 0x200) & 0xffFFff00;
+ 
+     tempmalloc  = t_malloc(temp);
++    // XB-ToolBench: report a full heap. This used to return 0x100, which looks like a good
++    // address, and writing there destroys the GDT and the interrupt table (the v0.6 RAM test freeze).
++    if (tempmalloc == NULL) {
++        BootPciInterruptEnable();
++        return NULL;
++    }
+     tempmalloc2 = (unsigned int *)tempmalloc;
+ 
+     tempmalloc  = (unsigned char *)((unsigned int)(tempmalloc + 0x100) & 0xffFFff00);
+@@ -204,7 +215,9 @@
+ 
+ void *calloc(size_t __nmemb, size_t __size) {
+     void *ptr = malloc(__nmemb * __size);
+-    memset(ptr, 0x00, __nmemb * __size);
++    if (ptr != NULL) {
++        memset(ptr, 0x00, __nmemb * __size);
++    }
+ 
+     return ptr;
+ }
+@@ -212,11 +225,13 @@
+ void free(void *ptr) {
+ 
+     unsigned int *tempmalloc1;
+-    __asm__ __volatile__("cli");
+ 
++    // XB-ToolBench: check before switching interrupts off. They used to stay off after free(NULL).
+     if (ptr == NULL)
+         return;
+ 
++    __asm__ __volatile__("cli");
++
+     tempmalloc1 = ptr;
+     tempmalloc1 -= 2;
+     ptr = (unsigned int *)tempmalloc1[0];
+diff -ruN v0.6/menu/actions/Diagnostics.c v0.7/menu/actions/Diagnostics.c
+--- v0.6/menu/actions/Diagnostics.c	2026-12-27 17:57:40.000000000 +0000
++++ v0.7/menu/actions/Diagnostics.c	2026-12-27 18:21:00.853467423 +0000
+@@ -98,18 +98,31 @@
+     return (pass & 1) ? ~v : v;
+ }
+ 
++// The only memory a test may write to: above the first MB and below the stack, or the extra chips.
++// The first MB holds the GDT and the interrupt table. Overwriting those froze v0.6.
++static bool rangeAllowed(const Range *range) {
++    if (range->start >= range->end || (range->start & 63) || (range->end & 63)) {
++        return false;
++    }
++    return (range->start >= KERNEL_PM_CODE && range->end <= STACK_TOP - MB) ||
++           (range->start >= 64 * MB && range->end <= 256 * MB);
++}
++
+ static void flushCache(void) {
+     __asm__ __volatile__("wbinvd" : : : "memory");
+ }
+ 
+-// Returns false if the person pressed B
++// Returns false if the person pressed B, or if a range is not allowed
+ static bool ramRun(const Range *ranges, int count, RamErrors *found) {
+     unsigned int total = 0, done = 0, a, end;
+     int          pass, phase, r;
+     char         text[64];
+ 
+     for (r = 0; r < count; r++) {
+-        total += (ranges[r].end - ranges[r].start) / MB;
++        if (!rangeAllowed(&ranges[r])) {
++            return false;
++        }
++        total += (ranges[r].end - ranges[r].start + MB - 1) / MB; // one step for each MB or part of one
+     }
+     for (pass = 0; pass < PASSES; pass++) {
+         sprintf(text, "Pattern %d of %d", pass + 1, PASSES);
+@@ -249,7 +262,7 @@
+ 
+ void DiagRam64(void *ignored) {
+     // Memory that ToolBench does not use, plus whatever can be borrowed from the heap
+-    Range        ranges[2 + 24] = {{0x00100000, MEMORYMANAGERSTART}, {0x03000000, 0x03700000}};
++    Range        ranges[2 + 24] = {{KERNEL_PM_CODE, MEMORYMANAGERSTART}, {HEAP_REAL_END, STACK_TOP - MB}};
+     void        *borrowed[24];
+     int          n, count = 2;
+     unsigned int total = 0;
+@@ -268,6 +281,11 @@
+         ranges[count].end   = ((unsigned int)borrowed[n] + MB) & ~63;
+         count++;
+     }
++    // Hand one block back, so the controller driver still has memory to work with
++    if (n > 0) {
++        free(borrowed[--n]);
++        count--;
++    }
+     for (int r = 0; r < count; r++) {
+         total += (ranges[r].end - ranges[r].start + 1023) / 1024;
+     }

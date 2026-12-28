@@ -1,0 +1,22 @@
+name: Build check
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install the compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make clean && make
+      - name: Check the size
+        run: test "$(stat -c %s image/crcwell.bin)" = 262144
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-build
+          path: image/crcwell.bin
