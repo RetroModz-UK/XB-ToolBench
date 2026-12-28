@@ -42,7 +42,7 @@ One file: `XB-ToolBench-BIOS-…bin` from the latest release. It is a full 256KB
 You need a chip that already runs XBlast OS or an earlier XB-ToolBench OS. Have a way to recover the chip, such as a programmer, before you change the OS bank.
 
 1. Copy the file to `C:\BIOS` on the Xbox.
-2. In Xblost OS Flash the .bin to **Bank2 (OS)**. **Do not turn the Xbox off while it is writing.** It restarts by itself when it has finished.
+2. In XBlast OS Flash the .bin to **Bank2 (OS)**. **Do not turn the Xbox off while it is writing.** It restarts by itself when it has finished.
 3. If it reports a failure, leave the Xbox on and flash it again. It is running from memory, so it can still fix itself.
 
 The 512KB bank takes a 256KB or 512KB BIOS.
