@@ -39,7 +39,7 @@ One file: `XB-ToolBench-BIOS-…bin` from the latest release. It is a full 256KB
 
 ## Installing
 
-You need a chip that already runs XBlast OS or an earlier XB-ToolBench OS. Have a way to recover the chip, such as a programmer, before you change the OS bank.
+Tested on the Jafar (Aladdin XT type, 1MB). Other chips that run XBlast OS should work but have not been tested, so have a way to recover the chip..
 
 1. Copy the file to `C:\BIOS` on the Xbox.
 2. In XBlast OS Flash the .bin to **Bank2 (OS)**. **Do not turn the Xbox off while it is writing.** It restarts by itself when it has finished.
